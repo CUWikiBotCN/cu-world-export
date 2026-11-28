@@ -261,7 +261,10 @@ The Transform is not listed; its data is in the object keys. Every component has
 
 `WaterContainerItem` components also get `derived` (exporter 0.1.2): `average_color`, `current_total`, `capacity`, `fill_amount`. The game sets the colour and fill of the `LiquidFill` child only when the object is first drawn, so far containers keep a white fill and `_FillAmount` 0 in their own fields. `derived` holds the values the game would set.
 
-With `ForceLegIk` (exporter 0.1.2, on by default), the exporter runs the game's own `IKHandle` update for 60 frames on handles in inactive chunks, after setting the targets that `SpiderHandler` or `GrabberPlant` would set for a creature that has not moved. Only leg state changes. Those LineRenderers have `ik_forced: true`.
+With `ForceLegIk` (exporter 0.1.2, on by default), the exporter runs the game's own `IKHandle` update for 60 frames on handles in inactive chunks. Only leg state changes. Those LineRenderers have `ik_forced: true`, and their pose is an approximation:
+
+- `SpiderHandler` legs: a creature that never moved keeps its leg targets at the leg roots and its segments at prefab positions near the world origin, so the plain IK folds every leg towards the origin. From 0.1.5 each leg is first laid out straight from the body centre through its root and aimed at 85% of its length in that direction, which gives the spread pose the legs take once the creature walks. 0.1.2–0.1.4 exports have the folded pose.
+- `GrabberPlant`: the tip is aimed at `tipPos`, as the game does when the plant holds nothing.
 
 #### Field dumps
 

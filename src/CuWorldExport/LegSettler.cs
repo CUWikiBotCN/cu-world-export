@@ -9,8 +9,8 @@ namespace CuWorldExport
 {
     // Creature legs (IKHandle) only update in active chunks, so far legs stay
     // collapsed at their spawn point. This runs the game's own leg update for
-    // those handles, after setting the targets the owning script would set.
-    // Only leg state changes; AI, physics and spawning are not touched.
+    // those handles after setting targets (see below). Only leg state changes;
+    // AI, physics and spawning are not touched.
     internal static class LegSettler
     {
         private const int Frames = 60;
@@ -26,16 +26,32 @@ namespace CuWorldExport
                 {
                     continue;
                 }
-                // Same as SpiderHandler.Update for a creature that has not moved.
+                // A creature that never moved still has its leg targets at the leg roots, and
+                // its segment positions are the prefab values near the world origin, so the IK
+                // would fold every leg towards the origin. In game the legs spread as soon as the
+                // creature walks. Lay each leg out straight from the body centre through its root
+                // and aim it at 85% of its length in that direction instead.
+                Vector2 center = spider.transform.position;
                 for (var i = 0; i < spider.legs.Length && i < spider.targets.Length; i++)
                 {
                     var leg = spider.legs[i];
-                    if (leg == null)
+                    if (leg == null || leg.segments == null)
                     {
                         continue;
                     }
-                    leg.rootPos = leg.transform.position;
-                    leg.targetPos = spider.targets[i];
+                    Vector2 root = leg.transform.position;
+                    var dir = root - center;
+                    dir = dir.sqrMagnitude > 1e-6f ? dir.normalized : (Vector2)leg.transform.right;
+                    var along = 0f;
+                    foreach (var segment in leg.segments)
+                    {
+                        along += segment.length;
+                        segment.pos = root + dir * along;
+                    }
+                    var target = root + dir * (leg.maxLength * 0.85f);
+                    leg.rootPos = root;
+                    leg.targetPos = target;
+                    spider.targets[i] = target;
                 }
             }
             foreach (var plant in Object.FindObjectsOfType<GrabberPlant>())

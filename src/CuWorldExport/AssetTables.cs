@@ -33,32 +33,97 @@ namespace CuWorldExport
 
         internal int Count => _sprites.Count;
 
-        // Reads pixels per texture: one blit for each texture, then one crop per sprite.
-        // Yields only after about FrameBudgetMs of work: in layers with many lights one
-        // frame takes hundreds of milliseconds, so a yield per texture made this phase slow.
+        // Reads pixels per texture. ReadPixels waits for the GPU each time, and in layers
+        // with many lights that wait is long, so all readbacks are requested together with
+        // AsyncGPUReadback and collected once they are done. Cropping and PNG encoding then
+        // run on the CPU, yielding after about FrameBudgetMs of work.
         private const long FrameBudgetMs = 100;
+        private const float ReadbackTimeoutSeconds = 20f;
 
         internal IEnumerator Write(ExportSink sink, ExportContext ctx, bool includePixels)
         {
             var table = new JObject();
             var pngByContent = new HashSet<string>();
-            var budget = System.Diagnostics.Stopwatch.StartNew();
-            foreach (var group in _sprites.GroupBy(kv => kv.Value != null ? kv.Value.texture : null))
+            var groups = _sprites.GroupBy(kv => kv.Value != null ? kv.Value.texture : null).ToList();
+            var pixels = new Dictionary<Texture, Color32[]>();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+
+            if (includePixels)
             {
-                var texture = group.Key;
-                Texture2D readable = null;
-                Color32[] pixels = null;
-                if (includePixels && texture != null)
+                var pending = new List<KeyValuePair<Texture, KeyValuePair<RenderTexture, AsyncGPUReadbackRequest>>>();
+                foreach (var group in groups)
                 {
+                    var tex = group.Key;
+                    if (tex == null)
+                    {
+                        continue;
+                    }
+                    if (tex is Texture2D t2 && t2.isReadable && t2.format == TextureFormat.RGBA32)
+                    {
+                        pixels[tex] = t2.GetPixels32();
+                        continue;
+                    }
                     try
                     {
-                        readable = PixelReader.ReadableCopy(texture);
-                        pixels = readable.GetPixels32();
+                        var rt = RenderTexture.GetTemporary(tex.width, tex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                        Graphics.Blit(tex, rt);
+                        var request = AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32);
+                        pending.Add(new KeyValuePair<Texture, KeyValuePair<RenderTexture, AsyncGPUReadbackRequest>>(
+                            tex, new KeyValuePair<RenderTexture, AsyncGPUReadbackRequest>(rt, request)));
                     }
                     catch (Exception e)
                     {
-                        ctx.Error("texture:" + texture.name, "SpriteTable", e);
+                        ctx.Error("texture:" + tex.name, "SpriteTable", e);
                     }
+                }
+                var deadline = Time.realtimeSinceStartup + ReadbackTimeoutSeconds;
+                while (pending.Any(p => !p.Value.Value.done) && Time.realtimeSinceStartup < deadline)
+                {
+                    yield return null;
+                }
+                foreach (var p in pending)
+                {
+                    var tex = p.Key;
+                    var request = p.Value.Value;
+                    try
+                    {
+                        if (request.done && !request.hasError)
+                        {
+                            pixels[tex] = request.GetData<Color32>().ToArray();
+                        }
+                        else
+                        {
+                            // Fallback: the synchronous path used before 0.1.5.
+                            var readable = PixelReader.ReadableCopy(tex);
+                            pixels[tex] = readable.GetPixels32();
+                            if (readable != tex)
+                            {
+                                Object.Destroy(readable);
+                            }
+                            ctx.Warnings.Add("Async readback failed for " + tex.name + "; used ReadPixels.");
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        ctx.Error("texture:" + tex.name, "SpriteTable", e);
+                    }
+                    finally
+                    {
+                        RenderTexture.ReleaseTemporary(p.Value.Key);
+                    }
+                }
+            }
+            ctx.Timings["sprites_readback"] = watch.ElapsedMilliseconds;
+            watch.Restart();
+
+            var budget = System.Diagnostics.Stopwatch.StartNew();
+            foreach (var group in groups)
+            {
+                var texture = group.Key;
+                Color32[] texPixels = null;
+                if (texture != null)
+                {
+                    pixels.TryGetValue(texture, out texPixels);
                 }
                 foreach (var kv in group)
                 {
@@ -80,11 +145,11 @@ namespace CuWorldExport
                         continue;
                     }
                     entry["png"] = null;
-                    if (pixels != null && crop.width > 0 && crop.height > 0)
+                    if (texPixels != null && crop.width > 0 && crop.height > 0)
                     {
                         try
                         {
-                            var png = PixelReader.CropPng(pixels, readable.width, crop);
+                            var png = PixelReader.CropPng(texPixels, texture.width, crop);
                             var name = "sprites/" + ExportSink.Sha1Hex(png) + ".png";
                             if (pngByContent.Add(name))
                             {
@@ -99,16 +164,13 @@ namespace CuWorldExport
                     }
                     table[kv.Key] = entry;
                 }
-                if (readable != null && readable != texture)
-                {
-                    Object.Destroy(readable);
-                }
                 if (budget.ElapsedMilliseconds >= FrameBudgetMs)
                 {
                     yield return null;
                     budget.Restart();
                 }
             }
+            ctx.Timings["sprites_encode"] = watch.ElapsedMilliseconds;
             sink.AddJson("sprites.json", table, table.Count);
         }
 
@@ -221,21 +283,62 @@ namespace CuWorldExport
 
         internal static byte[] CropPng(Color32[] pixels, int w, RectInt crop)
         {
-            var outPixels = new Color32[crop.width * crop.height];
+            var bytes = new byte[crop.width * crop.height * 4];
+            var i = 0;
             for (var y = 0; y < crop.height; y++)
             {
-                Array.Copy(pixels, (crop.y + y) * w + crop.x, outPixels, y * crop.width, crop.width);
+                var row = (crop.y + y) * w + crop.x;
+                for (var x = 0; x < crop.width; x++)
+                {
+                    var c = pixels[row + x];
+                    bytes[i++] = c.r;
+                    bytes[i++] = c.g;
+                    bytes[i++] = c.b;
+                    bytes[i++] = c.a;
+                }
             }
-            var tex = new Texture2D(crop.width, crop.height, TextureFormat.RGBA32, false, false);
+            if (ArrayRowsTopDown())
+            {
+                FlipRows(bytes, crop.width * 4, crop.height);
+            }
+            return ImageConversion.EncodeArrayToPNG(bytes, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm,
+                (uint)crop.width, (uint)crop.height);
+        }
+
+        private static bool? _arrayRowsTopDown;
+
+        // Pixel rows here run bottom to top, as in Texture2D. Checks once whether
+        // EncodeArrayToPNG reads its array the same way, by round-tripping a 1x2 image.
+        private static bool ArrayRowsTopDown()
+        {
+            if (_arrayRowsTopDown.HasValue)
+            {
+                return _arrayRowsTopDown.Value;
+            }
+            var probe = new byte[] { 255, 0, 0, 255, 0, 0, 255, 255 }; // row 0 red, row 1 blue
+            var png = ImageConversion.EncodeArrayToPNG(probe, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, 1, 2);
+            var tex = new Texture2D(1, 2, TextureFormat.RGBA32, false);
             try
             {
-                tex.SetPixels32(outPixels);
-                tex.Apply();
-                return tex.EncodeToPNG();
+                ImageConversion.LoadImage(tex, png);
+                // LoadImage puts the bottom PNG row at y = 0.
+                _arrayRowsTopDown = tex.GetPixel(0, 0).b > 0.5f;
             }
             finally
             {
                 Object.Destroy(tex);
+            }
+            return _arrayRowsTopDown.Value;
+        }
+
+        private static void FlipRows(byte[] bytes, int stride, int rows)
+        {
+            var tmp = new byte[stride];
+            for (int top = 0, bottom = rows - 1; top < bottom; top++, bottom--)
+            {
+                Buffer.BlockCopy(bytes, top * stride, tmp, 0, stride);
+                Buffer.BlockCopy(bytes, bottom * stride, bytes, top * stride, stride);
+                Buffer.BlockCopy(tmp, 0, bytes, bottom * stride, stride);
             }
         }
 
