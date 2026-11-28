@@ -104,6 +104,28 @@ namespace CuWorldExport
                 yield break;
             }
 
+            // The snapshot frame ends here. Serialising and compressing the captured data
+            // does not need Unity, so it runs on a worker thread while frames continue.
+            yield return null;
+            var deferredWatch = Stopwatch.StartNew();
+            var deferred = System.Threading.Tasks.Task.Run(() =>
+            {
+                foreach (var write in ctx.Deferred)
+                {
+                    write();
+                }
+            });
+            while (!deferred.IsCompleted)
+            {
+                yield return null;
+            }
+            if (deferred.IsFaulted)
+            {
+                Fail(sink, deferred.Exception?.GetBaseException() ?? new Exception("deferred write failed"));
+                yield break;
+            }
+            ctx.Timings["deferred_write"] = deferredWatch.ElapsedMilliseconds;
+
             // Sprite pixels are read one texture per frame to avoid a long freeze.
             var spriteWatch = Stopwatch.StartNew();
             while (true)
@@ -168,13 +190,17 @@ namespace CuWorldExport
 
             var dumpFields = cfg.IncludeComponentFields.Value;
             sink.AddJson("world.json", ws.WorldJson(ctx, dumpFields));
-            sink.Add("blocks.u16le.bin", ws.BlocksBytes(), (long)ws.Width * ws.Height);
-            sink.Add("fluid.u8.bin", ws.FluidBytes(), (long)ws.Width * ws.Height);
+            var cells = (long)ws.Width * ws.Height;
+            var blocks = ws.BlocksBytes();
+            var fluid = ws.FluidBytes();
+            ctx.Deferred.Add(() => sink.Add("blocks.u16le.bin", blocks, cells));
+            ctx.Deferred.Add(() => sink.Add("fluid.u8.bin", fluid, cells));
             Mark("world_and_grids");
 
             var extra = new List<JToken>();
             var mismatches = new int[ws.ChunkWidth, ws.ChunkHeight];
-            sink.Add("tile_xform.u8.bin", ws.TileXformBytes(extra, mismatches), (long)ws.Width * ws.Height);
+            var xform = ws.TileXformBytes(extra, mismatches);
+            ctx.Deferred.Add(() => sink.Add("tile_xform.u8.bin", xform, cells));
             sink.AddJsonLines("tile_xform_extra.jsonl", extra);
             var totalMismatch = 0;
             foreach (var m in mismatches)
@@ -197,9 +223,9 @@ namespace CuWorldExport
             var walker = new ObjectWalker(ctx, ws, dumpFields);
             walker.Walk();
             Mark("object_walk");
-            sink.AddJsonLines("objects.jsonl", walker.Objects);
-            sink.AddJsonLines("tilemaps.jsonl", walker.Tilemaps);
-            Mark("object_write");
+            // Serialising the objects took about 2 s; it runs on the worker thread later.
+            ctx.Deferred.Add(() => sink.AddJsonLines("objects.jsonl", walker.Objects));
+            ctx.Deferred.Add(() => sink.AddJsonLines("tilemaps.jsonl", walker.Tilemaps));
 
             sink.AddJsonLines("placements.jsonl", PlacementLog.Complete ? PlacementLog.Entries : new List<JObject>());
             if (PlacementLog.PatchFailed)

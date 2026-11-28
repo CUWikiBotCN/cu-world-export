@@ -50,6 +50,7 @@ namespace CuWorldExport
             var needed = new Dictionary<Texture, List<string>>();
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var hits = 0;
+            var candidates = new List<KeyValuePair<string, KeyValuePair<JObject, KeyValuePair<Texture, RectInt>>>>();
 
             foreach (var kv in _sprites)
             {
@@ -77,20 +78,52 @@ namespace CuWorldExport
                 {
                     continue;
                 }
-                var cacheKey = cache.Key(tex, crop);
-                if (cache.TryGet(cacheKey, out var cached))
+                candidates.Add(new KeyValuePair<string, KeyValuePair<JObject, KeyValuePair<Texture, RectInt>>>(
+                    cache.Key(tex, crop), new KeyValuePair<JObject, KeyValuePair<Texture, RectInt>>(entry, new KeyValuePair<Texture, RectInt>(tex, crop))));
+            }
+
+            // Reading about 160 cached files took 2.3 s in one frame (about 14 ms per file on
+            // the test machine); file reads need no Unity API, so they run on a worker thread.
+            var keys = candidates.Select(c => c.Key).ToList();
+            var read = System.Threading.Tasks.Task.Run(() =>
+            {
+                var found = new Dictionary<string, byte[]>();
+                foreach (var key in keys)
+                {
+                    if (cache.TryGet(key, out var png))
+                    {
+                        found[key] = png;
+                    }
+                }
+                return found;
+            });
+            while (!read.IsCompleted)
+            {
+                yield return null;
+            }
+            var cachedPngs = read.IsFaulted ? new Dictionary<string, byte[]>() : read.Result;
+            if (read.IsFaulted)
+            {
+                ctx.Warnings.Add("Reading the sprite cache failed: " + read.Exception?.GetBaseException().Message);
+            }
+            foreach (var c in candidates)
+            {
+                var entry = c.Value.Key;
+                var tex = c.Value.Value.Key;
+                var crop = c.Value.Value.Value;
+                if (cachedPngs.TryGetValue(c.Key, out var cached))
                 {
                     entry["png"] = AddPng(sink, pngByContent, cached);
                     hits++;
                     continue;
                 }
-                todo.Add(new KeyValuePair<string, KeyValuePair<JObject, RectInt>>(cacheKey, new KeyValuePair<JObject, RectInt>(entry, crop)));
+                todo.Add(new KeyValuePair<string, KeyValuePair<JObject, RectInt>>(c.Key, new KeyValuePair<JObject, RectInt>(entry, crop)));
                 if (!needed.TryGetValue(tex, out var list))
                 {
                     list = new List<string>();
                     needed[tex] = list;
                 }
-                list.Add(cacheKey);
+                list.Add(c.Key);
             }
             ctx.Stats["sprites_total"] = _sprites.Count;
             ctx.Stats["sprites_cache_hits"] = hits;

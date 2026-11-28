@@ -20,6 +20,10 @@ namespace CuWorldExport
         internal HashSet<int> ForcedIk = new HashSet<int>();
         internal readonly Dictionary<string, long> Stats = new Dictionary<string, long>();
 
+        // Sink writes of data already captured in the snapshot frame. They run on a worker
+        // thread after that frame; nothing else touches the sink while they run.
+        internal readonly List<Action> Deferred = new List<Action>();
+
         private readonly Dictionary<string, int> _skipCounts = new Dictionary<string, int>();
         private readonly Dictionary<string, List<string>> _skipSamples = new Dictionary<string, List<string>>();
         private readonly JArray _errors = new JArray();
