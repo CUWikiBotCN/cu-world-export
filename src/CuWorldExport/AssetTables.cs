@@ -34,10 +34,15 @@ namespace CuWorldExport
         internal int Count => _sprites.Count;
 
         // Reads pixels per texture: one blit for each texture, then one crop per sprite.
+        // Yields only after about FrameBudgetMs of work: in layers with many lights one
+        // frame takes hundreds of milliseconds, so a yield per texture made this phase slow.
+        private const long FrameBudgetMs = 100;
+
         internal IEnumerator Write(ExportSink sink, ExportContext ctx, bool includePixels)
         {
             var table = new JObject();
             var pngByContent = new HashSet<string>();
+            var budget = System.Diagnostics.Stopwatch.StartNew();
             foreach (var group in _sprites.GroupBy(kv => kv.Value != null ? kv.Value.texture : null))
             {
                 var texture = group.Key;
@@ -98,7 +103,11 @@ namespace CuWorldExport
                 {
                     Object.Destroy(readable);
                 }
-                yield return null;
+                if (budget.ElapsedMilliseconds >= FrameBudgetMs)
+                {
+                    yield return null;
+                    budget.Restart();
+                }
             }
             sink.AddJson("sprites.json", table, table.Count);
         }
@@ -368,6 +377,59 @@ namespace CuWorldExport
                 ["keywords"] = new JArray(m.shaderKeywords ?? new string[0]),
                 ["properties"] = props,
             };
+        }
+    }
+
+    // Whole textures that are drawn without a sprite, such as LineRenderer materials.
+    internal sealed class TextureTable
+    {
+        private readonly Dictionary<string, Texture> _textures = new Dictionary<string, Texture>();
+
+        internal JToken Ref(Texture texture)
+        {
+            if (texture == null)
+            {
+                return JValue.CreateNull();
+            }
+            var key = Keys.Of(texture);
+            _textures[key] = texture;
+            return key;
+        }
+
+        internal void Write(ExportSink sink, ExportContext ctx, bool includePixels)
+        {
+            var table = new JObject();
+            foreach (var kv in _textures)
+            {
+                var t = kv.Value;
+                var entry = new JObject
+                {
+                    ["name"] = t.name,
+                    ["size"] = Json.Arr(t.width, t.height),
+                    ["wrap_mode"] = t.wrapMode.ToString(),
+                    ["filter_mode"] = t.filterMode.ToString(),
+                    ["png"] = null,
+                };
+                if (includePixels)
+                {
+                    try
+                    {
+                        var png = PixelReader.Png(t);
+                        var path = "textures/" + ExportSink.Sha1Hex(png) + ".png";
+                        if (!sink.Has(path))
+                        {
+                            sink.Add(path, png);
+                        }
+                        entry["png"] = path;
+                    }
+                    catch (Exception e)
+                    {
+                        ctx.Error("texture:" + t.name, "TextureTable", e);
+                    }
+                }
+                table[kv.Key] = entry;
+            }
+            sink.AddJson("textures.json", table, table.Count);
         }
     }
 

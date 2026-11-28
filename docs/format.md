@@ -62,6 +62,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
 | `overlays/fungal_rain.png` | no | `WorldGeneration.fungalRainMap` |
 | `sprites.json` | yes | Sprite table |
 | `sprites/<sha1>.png` | no | Sprite pixels, named by SHA-1 of the PNG bytes |
+| `textures.json`, `textures/<sha1>.png` | from 0.1.4 | Whole textures drawn without a sprite (LineRenderer materials) |
 | `skipped.json` | yes | Skipped items and caught errors |
 
 ### manifest.json
@@ -246,7 +247,7 @@ The Transform is not listed; its data is in the object keys. Every component has
 | Type | Extra keys |
 |---|---|
 | `SpriteRenderer` | `sprite`, `color`, `flip_x`, `flip_y`, `draw_mode`, `size`, `tile_mode`, `mask_interaction`, `sorting`, `material`, `bounds` `{"min", "max"}` |
-| `LineRenderer` | `use_world_space`, `positions`, `loop`, `start_width`, `end_width`, `width_multiplier`, `start_color`, `end_color`, `material`, `sorting`; `ik_forced: true` when the exporter ran the leg IK (exporter 0.1.2, see below) |
+| `LineRenderer` | `use_world_space`, `positions`, `loop`, `start_width`, `end_width`, `width_multiplier`, `start_color`, `end_color`, `material`, `sorting`; `ik_forced: true` when the exporter ran the leg IK (exporter 0.1.2, see below); from 0.1.4 `texture_mode` (`Stretch`, `Tile`, …) and `main_texture`, a key into `textures.json` |
 | `TrailRenderer`, `MeshRenderer` | `material`, `sorting`, `bounds` |
 | `ParticleSystem` | `particle_count`, `max_particles`, `is_playing`, `start_color`, `start_size`, `material`, `sorting`, `render_mode` |
 | `Light2D` | `light_type`, `color`, `intensity`, `inner_radius`, `outer_radius`, `inner_angle`, `outer_angle`, `falloff_intensity`, `sorting_layers` (sorting layer ids, or `null`); from exporter 0.1.1: `overlap_operation`, `light_order`, `blend_style`, `volume_intensity`, `volume_enabled`, `cookie_sprite`, `shadows_enabled`, `shadow_intensity` |
@@ -330,6 +331,10 @@ The mod patches generation methods with Harmony postfixes and logs each call:
 - Packed atlas sprites have `packed: true`. When `texture_rect` cannot be read, `uv_rect` is the bounding box of the sprite UVs in the atlas, and `png_rect` is taken from it. The 1.0.2 game uses no sprite atlases.
 - An entry that failed is `{"png": null, "$error": "..."}`.
 - Several keys can share one PNG.
+
+### textures.json
+
+From exporter 0.1.4: `{"<key>": {"name", "size": [w, h], "wrap_mode", "filter_mode", "png": "textures/<sha1>.png" | null}}`. Keys are texture instance ids. The PNG holds the whole texture, top row = top of the texture.
 
 ### skipped.json
 

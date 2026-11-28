@@ -229,6 +229,7 @@ namespace CuWorldExport
             sink.AddJson("palette.json", palette, ((JArray)palette["tiles"]).Count);
             var materials = ctx.Materials.ToJson(ctx);
             sink.AddJson("materials.json", materials, materials.Count);
+            ctx.Textures.Write(sink, ctx, cfg.IncludeSprites.Value);
             Mark("overlays_assets_materials");
         }
 

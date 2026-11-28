@@ -73,6 +73,8 @@ namespace CuWorldExport
                     o["end_color"] = Json.C(lr.endColor);
                     o["material"] = ctx.Materials.Ref(lr.sharedMaterial);
                     o["sorting"] = Sorting(lr);
+                    o["texture_mode"] = lr.textureMode.ToString();
+                    o["main_texture"] = lr.sharedMaterial != null ? ctx.Textures.Ref(lr.sharedMaterial.mainTexture) : JValue.CreateNull();
                     return true;
                 case TilemapRenderer _:
                     // Written with its Tilemap record.

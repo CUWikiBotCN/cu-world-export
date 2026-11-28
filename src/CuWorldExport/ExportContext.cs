@@ -12,6 +12,7 @@ namespace CuWorldExport
 
         internal readonly SpriteTable Sprites = new SpriteTable();
         internal readonly MaterialTable Materials = new MaterialTable();
+        internal readonly TextureTable Textures = new TextureTable();
         internal readonly TileAssetTable TileAssets;
         internal readonly FieldDumper Fields;
         internal readonly List<string> Warnings = new List<string>();
