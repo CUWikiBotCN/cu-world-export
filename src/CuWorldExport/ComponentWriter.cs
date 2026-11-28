@@ -110,6 +110,14 @@ namespace CuWorldExport
                     o["outer_angle"] = light.pointLightOuterAngle;
                     o["falloff_intensity"] = light.falloffIntensity;
                     o["sorting_layers"] = LightSortingLayers(light);
+                    o["overlap_operation"] = light.overlapOperation.ToString();
+                    o["light_order"] = light.lightOrder;
+                    o["blend_style"] = light.blendStyleIndex;
+                    o["volume_intensity"] = light.volumeIntensity;
+                    o["volume_enabled"] = light.volumeIntensityEnabled;
+                    o["cookie_sprite"] = ctx.Sprites.Ref(light.lightCookieSprite);
+                    o["shadows_enabled"] = light.shadowsEnabled;
+                    o["shadow_intensity"] = light.shadowIntensity;
                     return true;
                 case TMP_Text text:
                     o["text"] = text.text;

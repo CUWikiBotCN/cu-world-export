@@ -292,6 +292,38 @@ namespace CuWorldExport
             return table;
         }
 
+        // URP 2D lit shaders have shape-light keywords; unlit ones do not.
+        private static JObject ShaderInfo(Shader shader)
+        {
+            if (ShaderInfoCache.ById.TryGetValue(shader.GetInstanceID(), out var cached))
+            {
+                return cached;
+            }
+            var modes = new JArray();
+            var lightMode = new ShaderTagId("LightMode");
+            var passes = shader.GetPassCountInSubshader(0);
+            for (var i = 0; i < passes; i++)
+            {
+                modes.Add(shader.FindPassTagValue(0, i, lightMode).name);
+            }
+            var lightKeywords = new JArray();
+            foreach (var k in shader.keywordSpace.keywordNames)
+            {
+                if (k.IndexOf("LIGHT", StringComparison.Ordinal) >= 0)
+                {
+                    lightKeywords.Add(k);
+                }
+            }
+            var info = new JObject
+            {
+                ["light_modes"] = modes,
+                ["light_keywords"] = lightKeywords,
+                ["lit_2d"] = lightKeywords.Any(k => ((string)k).StartsWith("USE_SHAPE_LIGHT_TYPE_", StringComparison.Ordinal)),
+            };
+            ShaderInfoCache.ById[shader.GetInstanceID()] = info;
+            return info;
+        }
+
         private static JObject Describe(Material m)
         {
             var shader = m.shader;
@@ -331,11 +363,17 @@ namespace CuWorldExport
             {
                 ["name"] = m.name,
                 ["shader"] = shader != null ? shader.name : null,
+                ["shader_info"] = shader != null ? ShaderInfo(shader) : null,
                 ["render_queue"] = m.renderQueue,
                 ["keywords"] = new JArray(m.shaderKeywords ?? new string[0]),
                 ["properties"] = props,
             };
         }
+    }
+
+    internal static class ShaderInfoCache
+    {
+        internal static readonly Dictionary<int, JObject> ById = new Dictionary<int, JObject>();
     }
 
     internal sealed class TileAssetTable

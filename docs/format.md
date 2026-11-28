@@ -197,7 +197,9 @@ The game draws liquids as particles, one per filled cell, only near the camera. 
 
 ### materials.json
 
-`{"<key>": {"name", "shader", "render_queue", "keywords": [...], "properties": {"_Name": {"type": "Color" | "Float" | "Range" | "Vector" | "Texture" | "Int", "value": ...}}}}`
+`{"<key>": {"name", "shader", "shader_info", "render_queue", "keywords": [...], "properties": {"_Name": {"type": "Color" | "Float" | "Range" | "Vector" | "Texture" | "Int", "value": ...}}}}`
+
+`shader_info` (exporter 0.1.1 and later) describes the first subshader: `light_modes` lists the `LightMode` tag of each pass, `light_keywords` lists shader keywords that contain `LIGHT`, and `lit_2d` is true when the shader has `USE_SHAPE_LIGHT_TYPE_*` keywords, that is, when URP 2D lights affect it.
 
 A Texture value is `{"name", "width", "height"}` or `null`.
 
@@ -246,7 +248,7 @@ The Transform is not listed; its data is in the object keys. Every component has
 | `LineRenderer` | `use_world_space`, `positions`, `loop`, `start_width`, `end_width`, `width_multiplier`, `start_color`, `end_color`, `material`, `sorting` |
 | `TrailRenderer`, `MeshRenderer` | `material`, `sorting`, `bounds` |
 | `ParticleSystem` | `particle_count`, `max_particles`, `is_playing`, `start_color`, `start_size`, `material`, `sorting`, `render_mode` |
-| `Light2D` | `light_type`, `color`, `intensity`, `inner_radius`, `outer_radius`, `inner_angle`, `outer_angle`, `falloff_intensity`, `sorting_layers` (sorting layer ids, or `null`) |
+| `Light2D` | `light_type`, `color`, `intensity`, `inner_radius`, `outer_radius`, `inner_angle`, `outer_angle`, `falloff_intensity`, `sorting_layers` (sorting layer ids, or `null`); from exporter 0.1.1: `overlap_operation`, `light_order`, `blend_style`, `volume_intensity`, `volume_enabled`, `cookie_sprite`, `shadows_enabled`, `shadow_intensity` |
 | `TMP_Text` (TextMeshPro) | `text`, `color`, `font_size` |
 | `Rigidbody2D` | `body_type`, `simulated`, `velocity`, `angular_velocity`, `sleeping`, `mass`, `gravity_scale` |
 | `Collider2D` | `is_trigger`, `bounds` |
