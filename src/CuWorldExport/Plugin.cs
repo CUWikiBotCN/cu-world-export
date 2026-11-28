@@ -12,7 +12,7 @@ namespace CuWorldExport
     {
         public const string Guid = "cu.worldexport";
         public const string Name = "CuWorldExport";
-        public const string Version = "0.1.6";
+        public const string Version = "0.1.7";
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;
@@ -43,7 +43,7 @@ namespace CuWorldExport
             PackZip = Config.Bind("General", "PackZip", true,
                 "Write one .cuwe.zip file. False writes a plain folder.");
             ForceTileRandomize = Config.Bind("Export", "ForceTileRandomize", true,
-                "Run the game's own tile randomisation for chunks that were never on screen, so every tile has its final orientation.");
+                "For chunks the game never showed, compute tile orientations with the game's own algorithm (written to the export only; the game is not changed).");
             ForceLegIk = Config.Bind("Export", "ForceLegIk", true,
                 "Run the game's leg IK for creatures in chunks that were never on screen, so their legs are not collapsed.");
             IncludeSprites = Config.Bind("Export", "IncludeSprites", true,

@@ -20,7 +20,9 @@ Settings are in `BepInEx/config/cu.worldexport.cfg`:
 | `Hotkey` | F9 | Starts an export |
 | `OutputDir` | empty | Output folder; empty means `<game folder>/CUWorldExport` |
 | `PackZip` | true | One `.cuwe.zip`; false writes a plain folder |
-| `ForceTileRandomize` | true | Finish the game's lazy tile rotation for chunks never shown on screen |
+| `ForceTileRandomize` | true | Compute tile orientations for chunks never shown on screen (export only) |
+| `ForceLegIk` | true | Spread the legs of creatures in chunks never shown on screen |
+| `UseSpriteCache` | true | Reuse sprite PNGs from `<OutputDir>/.sprite-cache` |
 | `IncludeSprites` | true | Write sprite pixels as PNG |
 | `IncludeComponentFields` | true | Dump all fields of game components |
 | `MaxCollectionItems` | 4096 | Truncation limit for arrays in field dumps |
@@ -32,8 +34,9 @@ Exports can also be started from [HotRepl](https://github.com/glockyco/HotRepl) 
 
 The exporter reads fields by reflection and does not call property getters or methods of game components, so it does not trigger deferred content such as keypad codes or ePDA notes. The exceptions are:
 
-- With `ForceTileRandomize`, it runs the game's own tile randomisation for chunks that were never on screen. This only changes how tiles look, and `chunks.json` records it.
-- It calls the pure lookups `WorldGeneration.GetBlockInfo` and `WorldGeneration.GetBackgroundColor`.
+- With `ForceTileRandomize`, it computes tile orientations for chunks that were never on screen with the game's own algorithm and writes them to the export only; the Tilemaps are not changed. `chunks.json` marks these chunks `computed`.
+- With `ForceLegIk`, it runs the game's leg IK for creatures in chunks that were never on screen, so their legs are spread instead of collapsed. Only leg state changes.
+- It calls the pure lookups `WorldGeneration.GetBlockInfo`, `WorldGeneration.GetBackgroundColor`, and `AverageColor`, `CurrentTotal` and `Capacity` of liquid containers.
 
 It does not simulate physics or open containers. Objects far from the camera keep their spawn positions; each object records whether its chunk was active.
 

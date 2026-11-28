@@ -21,8 +21,6 @@ namespace CuWorldExport
             AccessTools.FieldRefAccess<WorldGeneration, Transform>("chip");
         private static readonly AccessTools.FieldRef<ChunkScript, bool> HasRandomizedRef =
             AccessTools.FieldRefAccess<ChunkScript, bool>("hasRandomized");
-        private static readonly System.Reflection.MethodInfo RandomizeTilesMethod =
-            AccessTools.Method(typeof(ChunkScript), "RandomizeTiles");
         private static readonly AccessTools.FieldRef<FluidManager, List<ParticleSystem>> LiquidParticlesRef =
             AccessTools.FieldRefAccess<FluidManager, List<ParticleSystem>>("liquidParticles");
 
@@ -77,7 +75,7 @@ namespace CuWorldExport
             return r != null && r.enabled;
         }
 
-        // Records which chunks the game already randomised. Must run before ForceRandomize.
+        // Records which chunks the game already randomised. Must run before ComputeRandomize.
         internal bool CaptureRandomizeState()
         {
             _randomize = new string[ChunkWidth, ChunkHeight];
@@ -95,37 +93,91 @@ namespace CuWorldExport
             return anyNatural;
         }
 
-        // Runs the game's own RandomizeTiles to completion for chunks never shown.
-        // The coroutine only sets tile matrices, so draining it synchronously is safe.
-        internal int ForceRandomize(ExportContext ctx)
+        // Chunks the game never showed keep identity tile matrices. Writing matrices into
+        // the live Tilemaps (exporter 0.1.2-0.1.6) queued tens of thousands of
+        // TilemapCollider2D updates that Unity processed in one LateUpdate (45-67 s on
+        // layer 7, per CuProf). The orientations are now computed with the same
+        // algorithm as ChunkScript.RandomizeTiles and only written to the export.
+        internal int ComputeRandomize(ExportContext ctx)
         {
-            var forced = 0;
+            _computed = new bool[ChunkWidth, ChunkHeight];
+            var rng = new System.Random();
+            var count = 0;
             for (var x = 0; x < ChunkWidth; x++)
             {
                 for (var y = 0; y < ChunkHeight; y++)
                 {
-                    var s = _chunkScripts[x, y];
-                    if (s == null || HasRandomizedRef(s))
+                    if (_randomize[x, y] == "natural")
                     {
                         continue;
                     }
+                    _computed[x, y] = true;
+                    _randomize[x, y] = "computed";
+                    count++;
+                }
+            }
+            _rng = rng;
+            return count;
+        }
+
+        private bool[,] _computed;
+        private System.Random _rng;
+        private bool[] _noVariation;
+
+        private bool NoVariation(ushort block)
+        {
+            if (_noVariation == null)
+            {
+                _noVariation = new bool[World.tiles.Length];
+                for (var i = 0; i < _noVariation.Length; i++)
+                {
                     try
                     {
-                        HasRandomizedRef(s) = true;
-                        var it = (IEnumerator)RandomizeTilesMethod.Invoke(s, null);
-                        while (it.MoveNext())
-                        {
-                        }
-                        _randomize[x, y] = "forced";
-                        forced++;
+                        // GetBlockInfo is a pure lookup; call it once per block id.
+                        _noVariation[i] = World.GetBlockInfo((ushort)i)?.noVariation ?? false;
                     }
-                    catch (Exception e)
+                    catch (Exception)
                     {
-                        ctx.Error($"chunk {x},{y}", "ChunkScript.RandomizeTiles", e);
+                        _noVariation[i] = false;
                     }
                 }
             }
-            return forced;
+            return block < _noVariation.Length && _noVariation[block];
+        }
+
+        // Same arithmetic as ChunkScript.RandomizeTiles: per chunk a start value, then two
+        // lehmer64 steps per varied tile (flip signs from the parity, rotation tile % 5).
+        private void ComputeChunkCodes(int cx, int cy, byte[] codes, ushort[,] blocks)
+        {
+            var tile = (ulong)_rng.Next(0, int.MaxValue);
+            for (var i = 0; i < ChunkSize; i++)
+            {
+                for (var j = 0; j < ChunkSize; j++)
+                {
+                    var x = cx * ChunkSize + i;
+                    var y = cy * ChunkSize + j;
+                    if (NoVariation(blocks[x, y]))
+                    {
+                        codes[x * Height + y] = 0;
+                        continue;
+                    }
+                    tile = WorldGeneration.lehmer64(tile);
+                    var sx = Math.Abs((long)tile % 2L) * 2 - 1;
+                    tile = WorldGeneration.lehmer64(tile);
+                    var sy = Math.Abs((long)tile % 2L) * 2 - 1;
+                    var q = (int)(tile % 5 % 4);
+                    byte code;
+                    if (sx == sy)
+                    {
+                        code = (byte)(sx > 0 ? q : (q + 2) % 4);
+                    }
+                    else
+                    {
+                        code = (byte)((sx < 0 ? q : (q + 2) % 4) | TileXform.Mirror);
+                    }
+                    codes[x * Height + y] = code;
+                }
+            }
         }
 
         internal byte[] BlocksBytes()
@@ -162,6 +214,11 @@ namespace CuWorldExport
                 {
                     var map = _chunks[cx, cy];
                     var bad = 0;
+                    var computed = _computed != null && _computed[cx, cy];
+                    if (computed)
+                    {
+                        ComputeChunkCodes(cx, cy, codes, blocks);
+                    }
                     for (var i = 0; i < ChunkSize; i++)
                     {
                         for (var j = 0; j < ChunkSize; j++)
@@ -169,12 +226,15 @@ namespace CuWorldExport
                             var x = cx * ChunkSize + i;
                             var y = cy * ChunkSize + j;
                             var cell = new Vector3Int(i - HalfChunk, j - HalfChunk, 0);
-                            var m = map.GetTransformMatrix(cell);
-                            var code = TileXform.Encode(m);
-                            codes[x * Height + y] = code;
-                            if ((code & TileXform.Nonstandard) != 0)
+                            if (!computed)
                             {
-                                extra.Add(new JObject { ["x"] = x, ["y"] = y, ["m"] = Json.M(m) });
+                                var m = map.GetTransformMatrix(cell);
+                                var code = TileXform.Encode(m);
+                                codes[x * Height + y] = code;
+                                if ((code & TileXform.Nonstandard) != 0)
+                                {
+                                    extra.Add(new JObject { ["x"] = x, ["y"] = y, ["m"] = Json.M(m) });
+                                }
                             }
                             var block = blocks[x, y];
                             var expected = block < tiles.Length ? tiles[block] : null;

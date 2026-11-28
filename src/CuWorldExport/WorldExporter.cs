@@ -157,9 +157,9 @@ namespace CuWorldExport
             ws.CaptureRandomizeState();
             if (cfg.ForceTileRandomize.Value)
             {
-                ws.ForceRandomize(ctx);
+                ws.ComputeRandomize(ctx);
             }
-            Mark("force_randomize");
+            Mark("randomize_setup");
             if (cfg.ForceLegIk.Value)
             {
                 ctx.ForcedIk = LegSettler.Run(ws, ctx);

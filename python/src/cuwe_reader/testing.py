@@ -73,9 +73,9 @@ ROOM = (70, 70, 17, 11)  # x, y, width, height of the brick room, in blocks
 PLAYER_X, CHIP_X, CRATE_X = 20, 26, 79  # block columns
 # (cx, cy): randomize, renderer enabled, tile mismatches
 CHUNK_STATE = {
-    (0, 0): ("forced", False, 0),
+    (0, 0): ("computed", False, 0),
     (0, 1): ("natural", True, 0),
-    (1, 0): ("forced", False, 0),
+    (1, 0): ("computed", False, 0),
     (1, 1): ("natural", False, 2),
 }
 

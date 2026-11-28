@@ -160,9 +160,10 @@ A chunk whose `randomize` is `none` still has identity matrices. See `chunks.jso
 ```
 
 - `randomize`:
-  - `natural`: the game randomised the chunk because it was on screen.
-  - `forced`: the exporter ran the game's own `ChunkScript.RandomizeTiles` before reading.
-  - `none`: never randomised (forcing disabled).
+  - `natural`: the game randomised the chunk because it was on screen; the codes are read from the Tilemap.
+  - `computed` (exporter 0.1.7): the chunk was never on screen; the exporter computed the codes with the same algorithm as `ChunkScript.RandomizeTiles` (own random start value per chunk) and wrote them to the export only. The game will roll its own orientations when the chunk is first shown, so these are a sample of the same distribution, not the tiles the player will later see.
+  - `forced` (exporter 0.1.2–0.1.6): the exporter ran the game's `RandomizeTiles` on the live Tilemap before reading. This triggered a long collider rebuild and was replaced by `computed`.
+  - `none`: never randomised (randomising disabled); identity matrices.
 - `tile_mismatches` counts cells where the Tilemap tile is not `palette.tiles[block]`.
 - `background` is the `ChunkBack` SpriteRenderer, or `null`.
 
