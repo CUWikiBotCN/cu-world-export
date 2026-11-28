@@ -18,6 +18,7 @@ namespace CuWorldExport
         internal readonly List<string> Warnings = new List<string>();
         internal readonly Dictionary<string, long> Timings = new Dictionary<string, long>();
         internal HashSet<int> ForcedIk = new HashSet<int>();
+        internal readonly Dictionary<string, long> Stats = new Dictionary<string, long>();
 
         private readonly Dictionary<string, int> _skipCounts = new Dictionary<string, int>();
         private readonly Dictionary<string, List<string>> _skipSamples = new Dictionary<string, List<string>>();

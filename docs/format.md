@@ -78,6 +78,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
   "created_utc": "2026-11-28T12:00:00Z",
   "duration_ms": 1234,
   "timings_ms": {"force_randomize": 900, "object_walk": 300, "sprites": 200},
+  "stats": {"sprites_total": 196, "sprites_cache_hits": 190, "textures_to_read": 6, "readback_async_ok": 6},
   "placements_complete": true,
   "warnings": ["..."],
   "files": [{"path": "blocks.u16le.bin", "bytes": 2097152, "sha256": "...", "count": 1048576}]
@@ -96,6 +97,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
   | other files | no `count` |
 - `placements_complete` is true only when the mod was loaded before the current layer started to generate.
 - `warnings` holds non-fatal problems, for example tilemap mismatches.
+- `stats` (exporter 0.1.6) counts sprite work: sprites in the table, cache hits, textures read from the GPU, async readbacks that succeeded, failed or did not finish, fallbacks to ReadPixels with their time, and frames spent waiting. With `UseSpriteCache`, sprite PNGs are kept in `<OutputDir>/.sprite-cache/<game version>-<plugin set hash>/` and reused by later exports; the cache never changes what an export contains.
 
 ### world.json
 

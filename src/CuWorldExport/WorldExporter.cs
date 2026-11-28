@@ -95,7 +95,8 @@ namespace CuWorldExport
             {
                 sink = new ExportSink(cfg.ResolveOutputDir(), baseName, cfg.PackZip.Value);
                 Snapshot(world, ctx, sink, cfg);
-                spriteWriter = ctx.Sprites.Write(sink, ctx, cfg.IncludeSprites.Value);
+                spriteWriter = ctx.Sprites.Write(sink, ctx, cfg.IncludeSprites.Value,
+                    new SpriteCache(cfg.UseSpriteCache.Value ? SpriteCacheDir(cfg) : null));
             }
             catch (Exception e)
             {
@@ -261,15 +262,27 @@ namespace CuWorldExport
                     ["include_component_fields"] = cfg.IncludeComponentFields.Value,
                     ["max_collection_items"] = cfg.MaxCollectionItems.Value,
                     ["max_field_depth"] = cfg.MaxFieldDepth.Value,
+                    ["use_sprite_cache"] = cfg.UseSpriteCache.Value,
                     ["pack_zip"] = cfg.PackZip.Value,
                 },
                 ["created_utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
                 ["duration_ms"] = durationMs,
                 ["timings_ms"] = JObject.FromObject(ctx.Timings),
+                ["stats"] = JObject.FromObject(ctx.Stats),
                 ["placements_complete"] = PlacementLog.Complete && !PlacementLog.PatchFailed,
                 ["warnings"] = new JArray(ctx.Warnings),
                 ["files"] = sink.Files,
             };
+        }
+
+        // One cache folder per game version and set of loaded plugins, so sprite-replacing
+        // mods never share cached pixels with the plain game.
+        private static string SpriteCacheDir(Plugin cfg)
+        {
+            var plugins = string.Join(";", Chainloader.PluginInfos.Values
+                .Select(p => p.Metadata.GUID + "@" + p.Metadata.Version).OrderBy(x => x));
+            var tag = ExportSink.Sha1Hex(Json.Utf8.GetBytes(plugins)).Substring(0, 12);
+            return System.IO.Path.Combine(cfg.ResolveOutputDir(), ".sprite-cache", Sanitize(Application.version) + "-" + tag);
         }
 
         private static void Fail(ExportSink sink, Exception e)

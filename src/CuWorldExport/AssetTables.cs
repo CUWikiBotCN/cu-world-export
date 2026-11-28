@@ -33,136 +33,168 @@ namespace CuWorldExport
 
         internal int Count => _sprites.Count;
 
-        // Reads pixels per texture. ReadPixels waits for the GPU each time, and in layers
-        // with many lights that wait is long, so all readbacks are requested together with
-        // AsyncGPUReadback and collected once they are done. Cropping and PNG encoding then
-        // run on the CPU, yielding after about FrameBudgetMs of work.
+        // Sprite pixels are static game assets, so they are read from the GPU once and kept
+        // in a cache keyed by game version, loaded plugins, texture and crop. Readback is
+        // slow in this game: in round 4 a whole export ran in one 75 s frame, with 29
+        // AsyncGPUReadback requests failing and falling back to ReadPixels. The wait below
+        // therefore always yields a few frames and the counts go to the manifest.
         private const long FrameBudgetMs = 100;
-        private const float ReadbackTimeoutSeconds = 20f;
+        private const int MinWaitFrames = 3;
+        private const int MaxWaitFrames = 600;
 
-        internal IEnumerator Write(ExportSink sink, ExportContext ctx, bool includePixels)
+        internal IEnumerator Write(ExportSink sink, ExportContext ctx, bool includePixels, SpriteCache cache)
         {
             var table = new JObject();
             var pngByContent = new HashSet<string>();
-            var groups = _sprites.GroupBy(kv => kv.Value != null ? kv.Value.texture : null).ToList();
-            var pixels = new Dictionary<Texture, Color32[]>();
+            var todo = new List<KeyValuePair<string, KeyValuePair<JObject, RectInt>>>();
+            var needed = new Dictionary<Texture, List<string>>();
             var watch = System.Diagnostics.Stopwatch.StartNew();
+            var hits = 0;
 
-            if (includePixels)
+            foreach (var kv in _sprites)
             {
-                var pending = new List<KeyValuePair<Texture, KeyValuePair<RenderTexture, AsyncGPUReadbackRequest>>>();
-                foreach (var group in groups)
+                var sprite = kv.Value;
+                JObject entry;
+                RectInt crop;
+                try
                 {
-                    var tex = group.Key;
-                    if (tex == null)
+                    if (sprite == null)
                     {
-                        continue;
+                        throw new InvalidOperationException("sprite was destroyed");
                     }
-                    if (tex is Texture2D t2 && t2.isReadable && t2.format == TextureFormat.RGBA32)
-                    {
-                        pixels[tex] = t2.GetPixels32();
-                        continue;
-                    }
-                    try
-                    {
-                        var rt = RenderTexture.GetTemporary(tex.width, tex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-                        Graphics.Blit(tex, rt);
-                        var request = AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32);
-                        pending.Add(new KeyValuePair<Texture, KeyValuePair<RenderTexture, AsyncGPUReadbackRequest>>(
-                            tex, new KeyValuePair<RenderTexture, AsyncGPUReadbackRequest>(rt, request)));
-                    }
-                    catch (Exception e)
-                    {
-                        ctx.Error("texture:" + tex.name, "SpriteTable", e);
-                    }
+                    entry = Describe(sprite, out crop);
                 }
-                var deadline = Time.realtimeSinceStartup + ReadbackTimeoutSeconds;
-                while (pending.Any(p => !p.Value.Value.done) && Time.realtimeSinceStartup < deadline)
+                catch (Exception e)
                 {
-                    yield return null;
+                    ctx.Error("sprite:" + kv.Key, "SpriteTable", e);
+                    table[kv.Key] = new JObject { ["png"] = null, ["$error"] = e.GetType().Name + ": " + e.Message };
+                    continue;
                 }
-                foreach (var p in pending)
+                entry["png"] = null;
+                table[kv.Key] = entry;
+                var tex = sprite.texture;
+                if (!includePixels || tex == null || crop.width <= 0 || crop.height <= 0)
                 {
-                    var tex = p.Key;
-                    var request = p.Value.Value;
-                    try
-                    {
-                        if (request.done && !request.hasError)
-                        {
-                            pixels[tex] = request.GetData<Color32>().ToArray();
-                        }
-                        else
-                        {
-                            // Fallback: the synchronous path used before 0.1.5.
-                            var readable = PixelReader.ReadableCopy(tex);
-                            pixels[tex] = readable.GetPixels32();
-                            if (readable != tex)
-                            {
-                                Object.Destroy(readable);
-                            }
-                            ctx.Warnings.Add("Async readback failed for " + tex.name + "; used ReadPixels.");
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        ctx.Error("texture:" + tex.name, "SpriteTable", e);
-                    }
-                    finally
-                    {
-                        RenderTexture.ReleaseTemporary(p.Value.Key);
-                    }
+                    continue;
+                }
+                var cacheKey = cache.Key(tex, crop);
+                if (cache.TryGet(cacheKey, out var cached))
+                {
+                    entry["png"] = AddPng(sink, pngByContent, cached);
+                    hits++;
+                    continue;
+                }
+                todo.Add(new KeyValuePair<string, KeyValuePair<JObject, RectInt>>(cacheKey, new KeyValuePair<JObject, RectInt>(entry, crop)));
+                if (!needed.TryGetValue(tex, out var list))
+                {
+                    list = new List<string>();
+                    needed[tex] = list;
+                }
+                list.Add(cacheKey);
+            }
+            ctx.Stats["sprites_total"] = _sprites.Count;
+            ctx.Stats["sprites_cache_hits"] = hits;
+            ctx.Stats["textures_to_read"] = needed.Count;
+
+            var pixels = new Dictionary<Texture, Color32[]>();
+            var pending = new List<KeyValuePair<Texture, KeyValuePair<RenderTexture, AsyncGPUReadbackRequest>>>();
+            foreach (var tex in needed.Keys)
+            {
+                if (tex is Texture2D t2 && t2.isReadable && t2.format == TextureFormat.RGBA32)
+                {
+                    pixels[tex] = t2.GetPixels32();
+                    continue;
+                }
+                try
+                {
+                    var rt = RenderTexture.GetTemporary(tex.width, tex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                    Graphics.Blit(tex, rt);
+                    pending.Add(new KeyValuePair<Texture, KeyValuePair<RenderTexture, AsyncGPUReadbackRequest>>(
+                        tex, new KeyValuePair<RenderTexture, AsyncGPUReadbackRequest>(rt, AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32))));
+                }
+                catch (Exception e)
+                {
+                    ctx.Error("texture:" + tex.name, "SpriteTable", e);
                 }
             }
+            var frames = 0;
+            while (pending.Count > 0 && frames < MaxWaitFrames &&
+                   (frames < MinWaitFrames || pending.Any(p => !p.Value.Value.done)))
+            {
+                yield return null;
+                frames++;
+            }
+            ctx.Stats["readback_wait_frames"] = frames;
+            int asyncOk = 0, asyncError = 0, asyncNotDone = 0, fallback = 0;
+            var fallbackWatch = new System.Diagnostics.Stopwatch();
+            foreach (var p in pending)
+            {
+                var tex = p.Key;
+                var request = p.Value.Value;
+                try
+                {
+                    if (request.done && !request.hasError)
+                    {
+                        pixels[tex] = request.GetData<Color32>().ToArray();
+                        asyncOk++;
+                        continue;
+                    }
+                    if (request.done)
+                    {
+                        asyncError++;
+                    }
+                    else
+                    {
+                        asyncNotDone++;
+                    }
+                    fallbackWatch.Start();
+                    var readable = PixelReader.ReadableCopy(tex);
+                    pixels[tex] = readable.GetPixels32();
+                    if (readable != tex)
+                    {
+                        Object.Destroy(readable);
+                    }
+                    fallbackWatch.Stop();
+                    fallback++;
+                    ctx.Warnings.Add($"Async readback {(request.done ? "failed" : "did not finish")} for {tex.name}; used ReadPixels.");
+                }
+                catch (Exception e)
+                {
+                    ctx.Error("texture:" + tex.name, "SpriteTable", e);
+                }
+                finally
+                {
+                    RenderTexture.ReleaseTemporary(p.Value.Key);
+                }
+            }
+            ctx.Stats["readback_async_ok"] = asyncOk;
+            ctx.Stats["readback_async_error"] = asyncError;
+            ctx.Stats["readback_async_not_done"] = asyncNotDone;
+            ctx.Stats["readback_fallback"] = fallback;
+            ctx.Stats["readback_fallback_ms"] = fallbackWatch.ElapsedMilliseconds;
             ctx.Timings["sprites_readback"] = watch.ElapsedMilliseconds;
             watch.Restart();
 
             var budget = System.Diagnostics.Stopwatch.StartNew();
-            foreach (var group in groups)
+            foreach (var item in todo)
             {
-                var texture = group.Key;
-                Color32[] texPixels = null;
-                if (texture != null)
+                var entry = item.Value.Key;
+                var crop = item.Value.Value;
+                var texName = (string)entry["texture"];
+                var tex = needed.Keys.FirstOrDefault(t => t.name == texName && t.width == (int)entry["texture_size"][0] && t.height == (int)entry["texture_size"][1]);
+                if (tex == null || !pixels.TryGetValue(tex, out var texPixels))
                 {
-                    pixels.TryGetValue(texture, out texPixels);
+                    continue;
                 }
-                foreach (var kv in group)
+                try
                 {
-                    var sprite = kv.Value;
-                    JObject entry;
-                    RectInt crop;
-                    try
-                    {
-                        if (sprite == null)
-                        {
-                            throw new InvalidOperationException("sprite was destroyed");
-                        }
-                        entry = Describe(sprite, out crop);
-                    }
-                    catch (Exception e)
-                    {
-                        ctx.Error("sprite:" + kv.Key, "SpriteTable", e);
-                        table[kv.Key] = new JObject { ["png"] = null, ["$error"] = e.GetType().Name + ": " + e.Message };
-                        continue;
-                    }
-                    entry["png"] = null;
-                    if (texPixels != null && crop.width > 0 && crop.height > 0)
-                    {
-                        try
-                        {
-                            var png = PixelReader.CropPng(texPixels, texture.width, crop);
-                            var name = "sprites/" + ExportSink.Sha1Hex(png) + ".png";
-                            if (pngByContent.Add(name))
-                            {
-                                sink.Add(name, png);
-                            }
-                            entry["png"] = name;
-                        }
-                        catch (Exception e)
-                        {
-                            ctx.Error("sprite:" + sprite.name, "SpriteTable", e);
-                        }
-                    }
-                    table[kv.Key] = entry;
+                    var png = PixelReader.CropPng(texPixels, tex.width, crop);
+                    cache.Put(item.Key, png);
+                    entry["png"] = AddPng(sink, pngByContent, png);
+                }
+                catch (Exception e)
+                {
+                    ctx.Error("sprite:" + (string)entry["name"], "SpriteTable", e);
                 }
                 if (budget.ElapsedMilliseconds >= FrameBudgetMs)
                 {
@@ -172,6 +204,16 @@ namespace CuWorldExport
             }
             ctx.Timings["sprites_encode"] = watch.ElapsedMilliseconds;
             sink.AddJson("sprites.json", table, table.Count);
+        }
+
+        private static string AddPng(ExportSink sink, HashSet<string> written, byte[] png)
+        {
+            var name = "sprites/" + ExportSink.Sha1Hex(png) + ".png";
+            if (written.Add(name))
+            {
+                sink.Add(name, png);
+            }
+            return name;
         }
 
         private static JObject Describe(Sprite s, out RectInt crop)
@@ -533,6 +575,51 @@ namespace CuWorldExport
                 table[kv.Key] = entry;
             }
             sink.AddJson("textures.json", table, table.Count);
+        }
+    }
+
+    // Sprite PNGs on disk, shared by all exports of one game version and plugin set.
+    internal sealed class SpriteCache
+    {
+        private readonly string _dir;
+
+        internal SpriteCache(string dir)
+        {
+            _dir = dir;
+            if (_dir != null)
+            {
+                System.IO.Directory.CreateDirectory(_dir);
+            }
+        }
+
+        internal string Key(Texture tex, RectInt crop) =>
+            $"{tex.name}|{tex.width}x{tex.height}|{crop.x},{crop.y},{crop.width},{crop.height}";
+
+        private string PathOf(string key) =>
+            System.IO.Path.Combine(_dir, ExportSink.Sha1Hex(Json.Utf8.GetBytes(key)) + ".png");
+
+        internal bool TryGet(string key, out byte[] png)
+        {
+            png = null;
+            if (_dir == null)
+            {
+                return false;
+            }
+            var path = PathOf(key);
+            if (!System.IO.File.Exists(path))
+            {
+                return false;
+            }
+            png = System.IO.File.ReadAllBytes(path);
+            return png.Length > 0;
+        }
+
+        internal void Put(string key, byte[] png)
+        {
+            if (_dir != null)
+            {
+                System.IO.File.WriteAllBytes(PathOf(key), png);
+            }
         }
     }
 

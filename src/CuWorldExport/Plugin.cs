@@ -12,7 +12,7 @@ namespace CuWorldExport
     {
         public const string Guid = "cu.worldexport";
         public const string Name = "CuWorldExport";
-        public const string Version = "0.1.5";
+        public const string Version = "0.1.6";
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;
@@ -24,6 +24,7 @@ namespace CuWorldExport
         internal ConfigEntry<bool> ForceLegIk;
         internal ConfigEntry<bool> IncludeSprites;
         internal ConfigEntry<bool> IncludeComponentFields;
+        internal ConfigEntry<bool> UseSpriteCache;
         internal ConfigEntry<int> MaxCollectionItems;
         internal ConfigEntry<int> MaxFieldDepth;
 
@@ -47,6 +48,8 @@ namespace CuWorldExport
                 "Run the game's leg IK for creatures in chunks that were never on screen, so their legs are not collapsed.");
             IncludeSprites = Config.Bind("Export", "IncludeSprites", true,
                 "Write the pixels of every referenced sprite as PNG.");
+            UseSpriteCache = Config.Bind("Export", "UseSpriteCache", true,
+                "Keep sprite PNGs in <OutputDir>/.sprite-cache and reuse them, so only new sprites are read from the GPU.");
             IncludeComponentFields = Config.Bind("Export", "IncludeComponentFields", true,
                 "Dump all fields of game components by reflection.");
             MaxCollectionItems = Config.Bind("Export", "MaxCollectionItems", 4096,
