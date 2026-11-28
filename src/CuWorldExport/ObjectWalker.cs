@@ -127,6 +127,14 @@ namespace CuWorldExport
                 {
                     o["tilemap"] = _world.IsWorldChunk(tilemap) ? JValue.CreateNull() : (JToken)AddTilemap(tilemap, path);
                 }
+                if (c is LineRenderer && _ctx.ForcedIk.Contains(c.gameObject.GetInstanceID()))
+                {
+                    o["ik_forced"] = true;
+                }
+                if (c is WaterContainerItem container)
+                {
+                    o["derived"] = ContainerDerived(container);
+                }
                 if (!ComponentWriter.Write(c, o, _ctx))
                 {
                     if (FieldDumper.IsGameType(type))
@@ -148,6 +156,27 @@ namespace CuWorldExport
                 o["$error"] = e.GetType().Name + ": " + e.Message;
             }
             return o;
+        }
+
+        // Values the game computes in OnWillRenderObject, which never ran for far objects.
+        // AverageColor, CurrentTotal and Capacity are pure reads of the liquid stack.
+        private static JObject ContainerDerived(WaterContainerItem container)
+        {
+            var d = new JObject();
+            try
+            {
+                var total = container.CurrentTotal;
+                var capacity = container.Capacity;
+                d["average_color"] = Json.C(container.AverageColor());
+                d["current_total"] = total;
+                d["capacity"] = capacity;
+                d["fill_amount"] = capacity > 0 ? total / capacity : 0f;
+            }
+            catch (Exception e)
+            {
+                d["$error"] = e.GetType().Name + ": " + e.Message;
+            }
+            return d;
         }
 
         private int AddTilemap(Tilemap tilemap, string path)

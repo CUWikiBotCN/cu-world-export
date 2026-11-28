@@ -159,6 +159,11 @@ namespace CuWorldExport
                 ws.ForceRandomize(ctx);
             }
             Mark("force_randomize");
+            if (cfg.ForceLegIk.Value)
+            {
+                ctx.ForcedIk = LegSettler.Run(ws, ctx);
+            }
+            Mark("force_leg_ik");
 
             var dumpFields = cfg.IncludeComponentFields.Value;
             sink.AddJson("world.json", ws.WorldJson(ctx, dumpFields));
@@ -250,6 +255,7 @@ namespace CuWorldExport
                 ["config"] = new JObject
                 {
                     ["force_tile_randomize"] = cfg.ForceTileRandomize.Value,
+                    ["force_leg_ik"] = cfg.ForceLegIk.Value,
                     ["include_sprites"] = cfg.IncludeSprites.Value,
                     ["include_component_fields"] = cfg.IncludeComponentFields.Value,
                     ["max_collection_items"] = cfg.MaxCollectionItems.Value,

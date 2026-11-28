@@ -84,3 +84,21 @@ mod 必须在生成该层**之前**就已加载，否则 `placements.jsonl` 为�
 - 写下完整的异常栈（在 `LogOutput.log` 里搜索 `CuWorldExport`）。
 - 如果有 `.partial` 文件，不要删，一并交回。
 - 不要重复尝试超过 2 次；交回结果，等 WSL 侧修复。
+
+## 第二轮：0.1.2 验证（2026-11-28 追加）
+
+0.1.2 新增：远处生物的腿按游戏自己的 IK 展开（`ForceLegIk`）、液体容器的颜色与液面（`derived`）、液体颜色表（`world.json` 的 `liquid_registry`）、着色器的光照信息（`materials[].shader_info`）、Light2D 的体积光等属性，以及 manifest 中的分阶段耗时 `timings_ms`。
+
+1. 关闭游戏，用 `<DROP>\dist\CuWorldExport.dll` 覆盖 `<GAME>\BepInEx\plugins\CuWorldExport\CuWorldExport.dll`，记录 SHA-256。启动后 `LogOutput.log` 应出现 `CuWorldExport 0.1.2 loaded`（0.1.1 起为 Message 级别）。
+2. 开新局，开局前把 `layermodifierchance` 设为 0（同第一轮）。依次导出第 0 层、第 4 层（深林丛渊）、第 7 层（晶蚀空穴）。每层生成完成后立即导出，避免地震计时器到点。
+3. 每层导出后，在报告里记下屏幕或日志中的 `Phases: ...` 一行（各阶段耗时）。
+4. 实地核对（每项一张截图，注明层号和角色坐标）：
+   - **第 4 层的远处生物**：导出完成后，用 noclip 或 `tp` 走到一只离出生点较远的 thornbackelder 旁，截图它的腿。
+   - **迷你桶**：任意一层，找一个 minibarrel，截图桶内液体的颜色和液面高度。
+   - **边界里的水**：在第 0 层用下面的 HotRepl 命令找一格位于左边界无限岩里的水，`tp` 到那里截图，看游戏是否把水画在无限岩上：
+
+     ```sh
+     npx -y @hotrepl/cli eval 'var w = WorldGeneration.world; var f = FluidManager.main.fluid; string r = "none"; for (int x = 1; x < 8 && r == "none"; x++) for (int y = 40; y < (int)w.height - 40; y++) if (f[x, y] > 0 && w.GetBlock(new UnityEngine.Vector2Int(x, y)) == 14) { r = w.BlockToWorldPos(new UnityEngine.Vector2Int(x, y)).ToString(); break; } r'
+     ```
+
+5. 把三个 `.cuwe.zip`、截图、`LogOutput.log` 和报告放进 `<DROP>`。

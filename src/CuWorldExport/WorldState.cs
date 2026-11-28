@@ -449,6 +449,7 @@ namespace CuWorldExport
                     ["cell_size"] = Json.V3(chunk0.layoutGrid != null ? chunk0.layoutGrid.cellSize : Vector3.one),
                 },
                 ["fluid_ids"] = fluidIds,
+                ["liquid_registry"] = LiquidRegistry(ctx),
             };
             if (dumpFields)
             {
@@ -459,6 +460,16 @@ namespace CuWorldExport
                 };
             }
             return result;
+        }
+
+        private static JObject LiquidRegistry(ExportContext ctx)
+        {
+            var reg = new JObject();
+            foreach (var kv in Liquids.Registry)
+            {
+                reg[kv.Key] = kv.Value == null ? null : ctx.Fields.DumpFields(kv.Value);
+            }
+            return reg;
         }
 
         private static JObject WorldTilemapRenderer(Tilemap chunk, ExportContext ctx)

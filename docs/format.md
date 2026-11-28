@@ -112,6 +112,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
 | `sorting_layers` | `[{"id", "name", "value"}]` |
 | `world_tilemap` | `renderer` (`sorting`, `sort_order`, `mode`, `material`), `tile_anchor`, `orientation`, `cell_size` of the world chunk Tilemaps |
 | `fluid_ids` | `FluidManager.WorldFluidToLiquidID` as an object, keyed by fluid value |
+| `liquid_registry` | From exporter 0.1.2: `Liquids.Registry`, liquid id → field dump of its `LiquidType` (includes `color`) |
 | `fields` | `{"WorldGeneration": {...}, "FluidManager": {...}}` generic field dumps (see objects) |
 
 ### blocks.u16le.bin
@@ -245,7 +246,7 @@ The Transform is not listed; its data is in the object keys. Every component has
 | Type | Extra keys |
 |---|---|
 | `SpriteRenderer` | `sprite`, `color`, `flip_x`, `flip_y`, `draw_mode`, `size`, `tile_mode`, `mask_interaction`, `sorting`, `material`, `bounds` `{"min", "max"}` |
-| `LineRenderer` | `use_world_space`, `positions`, `loop`, `start_width`, `end_width`, `width_multiplier`, `start_color`, `end_color`, `material`, `sorting` |
+| `LineRenderer` | `use_world_space`, `positions`, `loop`, `start_width`, `end_width`, `width_multiplier`, `start_color`, `end_color`, `material`, `sorting`; `ik_forced: true` when the exporter ran the leg IK (exporter 0.1.2, see below) |
 | `TrailRenderer`, `MeshRenderer` | `material`, `sorting`, `bounds` |
 | `ParticleSystem` | `particle_count`, `max_particles`, `is_playing`, `start_color`, `start_size`, `material`, `sorting`, `render_mode` |
 | `Light2D` | `light_type`, `color`, `intensity`, `inner_radius`, `outer_radius`, `inner_angle`, `outer_angle`, `falloff_intensity`, `sorting_layers` (sorting layer ids, or `null`); from exporter 0.1.1: `overlap_operation`, `light_order`, `blend_style`, `volume_intensity`, `volume_enabled`, `cookie_sprite`, `shadows_enabled`, `shadow_intensity` |
@@ -256,6 +257,10 @@ The Transform is not listed; its data is in the object keys. Every component has
 | `TilemapRenderer`, `ParticleSystemRenderer` | nothing extra; written with their Tilemap or ParticleSystem |
 | `Animator` | `controller` (name or `null`), `speed` |
 | `Camera` | `orthographic_size` |
+
+`WaterContainerItem` components also get `derived` (exporter 0.1.2): `average_color`, `current_total`, `capacity`, `fill_amount`. The game sets the colour and fill of the `LiquidFill` child only when the object is first drawn, so far containers keep a white fill and `_FillAmount` 0 in their own fields. `derived` holds the values the game would set.
+
+With `ForceLegIk` (exporter 0.1.2, on by default), the exporter runs the game's own `IKHandle` update for 60 frames on handles in inactive chunks, after setting the targets that `SpiderHandler` or `GrabberPlant` would set for a creature that has not moved. Only leg state changes. Those LineRenderers have `ik_forced: true`.
 
 #### Field dumps
 
