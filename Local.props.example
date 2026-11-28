@@ -1,0 +1,11 @@
+<Project>
+  <!--
+    Copy this file to Local.props (git-ignored) and set GameDir to your
+    Casualties Unknown install. The build references the game's managed
+    assemblies and BepInEx core from there; nothing from the game is
+    committed to this repository.
+  -->
+  <PropertyGroup>
+    <GameDir>C:\Program Files (x86)\Steam\steamapps\common\Casualties Unknown</GameDir>
+  </PropertyGroup>
+</Project>

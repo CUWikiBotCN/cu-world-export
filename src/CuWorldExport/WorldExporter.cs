@@ -1,0 +1,300 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Text;
+using BepInEx.Bootstrap;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+
+namespace CuWorldExport
+{
+    public static class WorldExporter
+    {
+        // Natural tile randomisation spreads over 64 frames; waiting a bit longer
+        // lets chunks that were just shown finish before the state is read.
+        private const int SettleFrames = 70;
+
+        public static bool Busy { get; private set; }
+        public static string LastResult { get; private set; }
+        public static string LastPath { get; private set; }
+
+        // Entry point for the hotkey and for HotRepl. Returns a status message.
+        public static string RequestExport()
+        {
+            if (Busy)
+            {
+                return Report("An export is already running.");
+            }
+            var reason = NotReadyReason();
+            if (reason != null)
+            {
+                return Report("Cannot export: " + reason);
+            }
+            Plugin.Instance.StartCoroutine(Run());
+            return Report("Export started.");
+        }
+
+        private static string NotReadyReason()
+        {
+            var w = WorldGeneration.world;
+            if (w == null)
+            {
+                return "no world (start or continue a run first).";
+            }
+            if (!w.worldExists || w.generatingWorld)
+            {
+                return "the world is still generating.";
+            }
+            if (GlobalDark.main != null && GlobalDark.main.IsDarkening())
+            {
+                return "the screen is fading (layer change in progress).";
+            }
+            if (FluidManager.main == null || FluidManager.main.fluid == null)
+            {
+                return "fluid data is missing.";
+            }
+            return null;
+        }
+
+        private static string Report(string message, float seconds = 8f)
+        {
+            LastResult = message;
+            // Message level: many BepInEx configs only write Message and above to LogOutput.log.
+            Plugin.Log.LogMessage(message);
+            Plugin.Instance.ShowStatus("[CuWorldExport] " + message, seconds);
+            return message;
+        }
+
+        private static IEnumerator Run()
+        {
+            Busy = true;
+            LastPath = null;
+            Report("Preparing export…", 30f);
+            for (var i = 0; i < SettleFrames; i++)
+            {
+                yield return null;
+            }
+            var reason = NotReadyReason();
+            if (reason != null)
+            {
+                Report("Export cancelled: " + reason);
+                Busy = false;
+                yield break;
+            }
+
+            var cfg = Plugin.Instance;
+            var world = WorldGeneration.world;
+            var stopwatch = Stopwatch.StartNew();
+            var ctx = new ExportContext(cfg.MaxCollectionItems.Value, cfg.MaxFieldDepth.Value);
+            var baseName = $"{DateTime.UtcNow:yyyyMMdd'T'HHmmss'Z'}-L{world.biomeDepth}-{Sanitize(Title(world))}";
+            ExportSink sink = null;
+            IEnumerator spriteWriter = null;
+            try
+            {
+                sink = new ExportSink(cfg.ResolveOutputDir(), baseName, cfg.PackZip.Value);
+                Snapshot(world, ctx, sink, cfg);
+                spriteWriter = ctx.Sprites.Write(sink, ctx, cfg.IncludeSprites.Value);
+            }
+            catch (Exception e)
+            {
+                Fail(sink, e);
+                yield break;
+            }
+
+            // Sprite pixels are read one texture per frame to avoid a long freeze.
+            var spriteWatch = Stopwatch.StartNew();
+            while (true)
+            {
+                bool more;
+                try
+                {
+                    more = spriteWriter.MoveNext();
+                }
+                catch (Exception e)
+                {
+                    Fail(sink, e);
+                    yield break;
+                }
+                if (!more)
+                {
+                    break;
+                }
+                yield return null;
+            }
+
+            ctx.Timings["sprites"] = spriteWatch.ElapsedMilliseconds;
+            try
+            {
+                sink.AddJson("skipped.json", ctx.SkippedJson());
+                stopwatch.Stop();
+                sink.Finish(Manifest(ctx, sink, cfg, stopwatch.ElapsedMilliseconds));
+                LastPath = sink.FinalPath;
+                var errors = ctx.ErrorCount > 0 ? $" ({ctx.ErrorCount} errors, see skipped.json)" : "";
+                Report($"Exported to {sink.FinalPath} in {stopwatch.ElapsedMilliseconds} ms{errors}. Phases: {string.Join(", ", ctx.Timings.Select(kv => kv.Key + "=" + kv.Value))}", 15f);
+            }
+            catch (Exception e)
+            {
+                Fail(sink, e);
+                yield break;
+            }
+            Busy = false;
+        }
+
+        // Everything except sprite pixels is read within one frame, so the files describe one moment.
+        private static void Snapshot(WorldGeneration world, ExportContext ctx, ExportSink sink, Plugin cfg)
+        {
+            var phase = Stopwatch.StartNew();
+            void Mark(string name)
+            {
+                ctx.Timings[name] = phase.ElapsedMilliseconds;
+                phase.Restart();
+            }
+
+            var ws = new WorldState(world);
+            ws.CaptureRandomizeState();
+            if (cfg.ForceTileRandomize.Value)
+            {
+                ws.ForceRandomize(ctx);
+            }
+            Mark("force_randomize");
+
+            var dumpFields = cfg.IncludeComponentFields.Value;
+            sink.AddJson("world.json", ws.WorldJson(ctx, dumpFields));
+            sink.Add("blocks.u16le.bin", ws.BlocksBytes(), (long)ws.Width * ws.Height);
+            sink.Add("fluid.u8.bin", ws.FluidBytes(), (long)ws.Width * ws.Height);
+            Mark("world_and_grids");
+
+            var extra = new List<JToken>();
+            var mismatches = new int[ws.ChunkWidth, ws.ChunkHeight];
+            sink.Add("tile_xform.u8.bin", ws.TileXformBytes(extra, mismatches), (long)ws.Width * ws.Height);
+            sink.AddJsonLines("tile_xform_extra.jsonl", extra);
+            var totalMismatch = 0;
+            foreach (var m in mismatches)
+            {
+                totalMismatch += m;
+            }
+            if (totalMismatch > 0)
+            {
+                ctx.Warnings.Add($"{totalMismatch} world tiles differ from the block grid (see chunks.json tile_mismatches).");
+            }
+            var chunks = ws.ChunksJson(ctx, mismatches);
+            sink.AddJson("chunks.json", chunks, ((JArray)chunks["chunks"]).Count);
+            Mark("tile_xform_and_chunks");
+
+            var palette = ws.PaletteJson(ctx);
+            var liquids = ws.LiquidsJson(ctx, sink);
+            sink.AddJson("liquids.json", liquids, ((JArray)liquids["liquids"]).Count);
+            Mark("palette_and_liquids");
+
+            var walker = new ObjectWalker(ctx, ws, dumpFields);
+            walker.Walk();
+            Mark("object_walk");
+            sink.AddJsonLines("objects.jsonl", walker.Objects);
+            sink.AddJsonLines("tilemaps.jsonl", walker.Tilemaps);
+            Mark("object_write");
+
+            sink.AddJsonLines("placements.jsonl", PlacementLog.Complete ? PlacementLog.Entries : new List<JObject>());
+            if (PlacementLog.PatchFailed)
+            {
+                ctx.Warnings.Add("At least one placement patch failed; placements.jsonl is incomplete.");
+            }
+            if (!PlacementLog.Complete)
+            {
+                ctx.Warnings.Add("The plugin was loaded after this layer generated; placements.jsonl is empty.");
+            }
+
+            var damage = ws.BlockDamageJson();
+            sink.AddJson("overlays/block_damage.json", damage, damage.Count);
+            if (world.fungalRainMap != null)
+            {
+                try
+                {
+                    sink.Add("overlays/fungal_rain.png", PixelReader.Png(world.fungalRainMap));
+                }
+                catch (Exception e)
+                {
+                    ctx.Error("fungalRainMap", "overlay", e);
+                }
+            }
+
+            // Tile assets register their sprites, so they go before the sprite table is written.
+            palette["tile_assets"] = ctx.TileAssets.ToJson();
+            sink.AddJson("palette.json", palette, ((JArray)palette["tiles"]).Count);
+            var materials = ctx.Materials.ToJson(ctx);
+            sink.AddJson("materials.json", materials, materials.Count);
+            Mark("overlays_assets_materials");
+        }
+
+        private static JObject Manifest(ExportContext ctx, ExportSink sink, Plugin cfg, long durationMs)
+        {
+            var plugins = new JArray();
+            foreach (var kv in Chainloader.PluginInfos)
+            {
+                var meta = kv.Value.Metadata;
+                plugins.Add(new JObject { ["guid"] = meta.GUID, ["name"] = meta.Name, ["version"] = meta.Version.ToString() });
+            }
+            return new JObject
+            {
+                ["format"] = "cuwe",
+                ["schema_version"] = 1,
+                ["exporter"] = new JObject { ["name"] = Plugin.Name, ["version"] = Plugin.Version },
+                ["game"] = new JObject
+                {
+                    ["product"] = Application.productName,
+                    ["version"] = Application.version,
+                    ["unity"] = Application.unityVersion,
+                },
+                ["plugins"] = plugins,
+                ["config"] = new JObject
+                {
+                    ["force_tile_randomize"] = cfg.ForceTileRandomize.Value,
+                    ["include_sprites"] = cfg.IncludeSprites.Value,
+                    ["include_component_fields"] = cfg.IncludeComponentFields.Value,
+                    ["max_collection_items"] = cfg.MaxCollectionItems.Value,
+                    ["max_field_depth"] = cfg.MaxFieldDepth.Value,
+                    ["pack_zip"] = cfg.PackZip.Value,
+                },
+                ["created_utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+                ["duration_ms"] = durationMs,
+                ["timings_ms"] = JObject.FromObject(ctx.Timings),
+                ["placements_complete"] = PlacementLog.Complete && !PlacementLog.PatchFailed,
+                ["warnings"] = new JArray(ctx.Warnings),
+                ["files"] = sink.Files,
+            };
+        }
+
+        private static void Fail(ExportSink sink, Exception e)
+        {
+            Plugin.Log.LogError(e);
+            try
+            {
+                sink?.Abort();
+            }
+            catch (Exception cleanup)
+            {
+                Plugin.Log.LogWarning("Could not remove the partial export: " + cleanup.Message);
+            }
+            Report("Export failed: " + e.GetType().Name + ": " + e.Message, 15f);
+            Busy = false;
+        }
+
+        private static string Title(WorldGeneration w)
+        {
+            var titles = w.biomeTitles;
+            return titles != null && w.biomeDepth >= 0 && w.biomeDepth < titles.Length ? titles[w.biomeDepth] : "unknown";
+        }
+
+        private static string Sanitize(string s)
+        {
+            var sb = new StringBuilder();
+            foreach (var ch in s ?? "")
+            {
+                sb.Append(char.IsLetterOrDigit(ch) && ch < 128 ? ch : '_');
+            }
+            var r = sb.ToString().Trim('_');
+            return r.Length == 0 ? "layer" : (r.Length > 40 ? r.Substring(0, 40) : r);
+        }
+    }
+}

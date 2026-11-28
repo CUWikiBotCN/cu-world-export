@@ -1,0 +1,385 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Tilemaps;
+using Object = UnityEngine.Object;
+
+namespace CuWorldExport
+{
+    internal static class Keys
+    {
+        internal static string Of(Object o) => o.GetInstanceID().ToString(CultureInfo.InvariantCulture);
+    }
+
+    internal sealed class SpriteTable
+    {
+        private readonly Dictionary<string, Sprite> _sprites = new Dictionary<string, Sprite>();
+
+        internal JToken Ref(Sprite sprite)
+        {
+            if (sprite == null)
+            {
+                return JValue.CreateNull();
+            }
+            var key = Keys.Of(sprite);
+            _sprites[key] = sprite;
+            return key;
+        }
+
+        internal int Count => _sprites.Count;
+
+        // Reads pixels per texture: one blit for each texture, then one crop per sprite.
+        internal IEnumerator Write(ExportSink sink, ExportContext ctx, bool includePixels)
+        {
+            var table = new JObject();
+            var pngByContent = new HashSet<string>();
+            foreach (var group in _sprites.GroupBy(kv => kv.Value != null ? kv.Value.texture : null))
+            {
+                var texture = group.Key;
+                Texture2D readable = null;
+                Color32[] pixels = null;
+                if (includePixels && texture != null)
+                {
+                    try
+                    {
+                        readable = PixelReader.ReadableCopy(texture);
+                        pixels = readable.GetPixels32();
+                    }
+                    catch (Exception e)
+                    {
+                        ctx.Error("texture:" + texture.name, "SpriteTable", e);
+                    }
+                }
+                foreach (var kv in group)
+                {
+                    var sprite = kv.Value;
+                    JObject entry;
+                    RectInt crop;
+                    try
+                    {
+                        if (sprite == null)
+                        {
+                            throw new InvalidOperationException("sprite was destroyed");
+                        }
+                        entry = Describe(sprite, out crop);
+                    }
+                    catch (Exception e)
+                    {
+                        ctx.Error("sprite:" + kv.Key, "SpriteTable", e);
+                        table[kv.Key] = new JObject { ["png"] = null, ["$error"] = e.GetType().Name + ": " + e.Message };
+                        continue;
+                    }
+                    entry["png"] = null;
+                    if (pixels != null && crop.width > 0 && crop.height > 0)
+                    {
+                        try
+                        {
+                            var png = PixelReader.CropPng(pixels, readable.width, crop);
+                            var name = "sprites/" + ExportSink.Sha1Hex(png) + ".png";
+                            if (pngByContent.Add(name))
+                            {
+                                sink.Add(name, png);
+                            }
+                            entry["png"] = name;
+                        }
+                        catch (Exception e)
+                        {
+                            ctx.Error("sprite:" + sprite.name, "SpriteTable", e);
+                        }
+                    }
+                    table[kv.Key] = entry;
+                }
+                if (readable != null && readable != texture)
+                {
+                    Object.Destroy(readable);
+                }
+                yield return null;
+            }
+            sink.AddJson("sprites.json", table, table.Count);
+        }
+
+        private static JObject Describe(Sprite s, out RectInt crop)
+        {
+            var tex = s.texture;
+            var rect = s.rect;
+            var entry = new JObject
+            {
+                ["name"] = s.name,
+                ["texture"] = tex != null ? tex.name : null,
+                ["texture_size"] = tex != null ? Json.Arr(tex.width, tex.height) : null,
+                ["rect"] = Json.Arr(rect.x, rect.y, rect.width, rect.height),
+                ["pivot"] = Json.V2(s.pivot),
+                ["pixels_per_unit"] = s.pixelsPerUnit,
+                ["border"] = Json.V4(s.border),
+                ["packed"] = s.packed,
+            };
+            var source = rect;
+            // textureRect throws for tightly packed atlas sprites.
+            try
+            {
+                var tr = s.textureRect;
+                entry["texture_rect"] = Json.Arr(tr.x, tr.y, tr.width, tr.height);
+                entry["texture_rect_offset"] = Json.V2(s.textureRectOffset);
+                source = tr;
+            }
+            catch (Exception)
+            {
+                entry["texture_rect"] = null;
+                entry["texture_rect_offset"] = null;
+                // For tightly packed atlas sprites, rect is in source-texture space;
+                // the UV bounds give the region inside the atlas.
+                if (s.packed && tex != null)
+                {
+                    var uv = s.uv;
+                    if (uv != null && uv.Length > 0)
+                    {
+                        float minU = 1, minV = 1, maxU = 0, maxV = 0;
+                        foreach (var p in uv)
+                        {
+                            minU = Mathf.Min(minU, p.x);
+                            minV = Mathf.Min(minV, p.y);
+                            maxU = Mathf.Max(maxU, p.x);
+                            maxV = Mathf.Max(maxV, p.y);
+                        }
+                        source = new Rect(minU * tex.width, minV * tex.height, (maxU - minU) * tex.width, (maxV - minV) * tex.height);
+                        entry["uv_rect"] = Json.Arr(source.x, source.y, source.width, source.height);
+                    }
+                }
+            }
+            var xMin = Mathf.FloorToInt(source.xMin);
+            var yMin = Mathf.FloorToInt(source.yMin);
+            var xMax = Mathf.CeilToInt(source.xMax);
+            var yMax = Mathf.CeilToInt(source.yMax);
+            if (tex != null)
+            {
+                xMin = Mathf.Clamp(xMin, 0, tex.width);
+                yMin = Mathf.Clamp(yMin, 0, tex.height);
+                xMax = Mathf.Clamp(xMax, 0, tex.width);
+                yMax = Mathf.Clamp(yMax, 0, tex.height);
+            }
+            crop = new RectInt(xMin, yMin, xMax - xMin, yMax - yMin);
+            entry["png_rect"] = Json.Arr(crop.x, crop.y, crop.width, crop.height);
+            return entry;
+        }
+    }
+
+    internal static class PixelReader
+    {
+        // The project uses linear colour space. Blitting into an sRGB render
+        // texture and reading into a non-linear Texture2D keeps the stored sRGB values.
+        internal static Texture2D ReadableCopy(Texture texture)
+        {
+            if (texture is Texture2D t2 && t2.isReadable && t2.format == TextureFormat.RGBA32)
+            {
+                return t2;
+            }
+            return Render(texture, null, texture.width, texture.height);
+        }
+
+        internal static Texture2D Render(Texture source, Material material, int width, int height)
+        {
+            var rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var previous = RenderTexture.active;
+            try
+            {
+                RenderTexture.active = rt;
+                GL.Clear(true, true, Color.clear);
+                if (material != null)
+                {
+                    Graphics.Blit(source, rt, material);
+                }
+                else
+                {
+                    Graphics.Blit(source, rt);
+                }
+                RenderTexture.active = rt;
+                var copy = new Texture2D(width, height, TextureFormat.RGBA32, false, false);
+                copy.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                copy.Apply();
+                return copy;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(rt);
+            }
+        }
+
+        internal static byte[] CropPng(Color32[] pixels, int w, RectInt crop)
+        {
+            var outPixels = new Color32[crop.width * crop.height];
+            for (var y = 0; y < crop.height; y++)
+            {
+                Array.Copy(pixels, (crop.y + y) * w + crop.x, outPixels, y * crop.width, crop.width);
+            }
+            var tex = new Texture2D(crop.width, crop.height, TextureFormat.RGBA32, false, false);
+            try
+            {
+                tex.SetPixels32(outPixels);
+                tex.Apply();
+                return tex.EncodeToPNG();
+            }
+            finally
+            {
+                Object.Destroy(tex);
+            }
+        }
+
+        internal static byte[] Png(Texture texture)
+        {
+            var readable = ReadableCopy(texture);
+            try
+            {
+                return readable.EncodeToPNG();
+            }
+            finally
+            {
+                if (readable != texture)
+                {
+                    Object.Destroy(readable);
+                }
+            }
+        }
+    }
+
+    internal sealed class MaterialTable
+    {
+        private readonly Dictionary<string, Material> _materials = new Dictionary<string, Material>();
+
+        internal JToken Ref(Material m)
+        {
+            if (m == null)
+            {
+                return JValue.CreateNull();
+            }
+            var key = Keys.Of(m);
+            _materials[key] = m;
+            return key;
+        }
+
+        internal JArray Refs(Material[] ms)
+        {
+            var arr = new JArray();
+            if (ms != null)
+            {
+                foreach (var m in ms)
+                {
+                    arr.Add(Ref(m));
+                }
+            }
+            return arr;
+        }
+
+        internal JObject ToJson(ExportContext ctx)
+        {
+            var table = new JObject();
+            foreach (var kv in _materials)
+            {
+                try
+                {
+                    table[kv.Key] = Describe(kv.Value);
+                }
+                catch (Exception e)
+                {
+                    ctx.Error("material:" + kv.Value.name, "MaterialTable", e);
+                }
+            }
+            return table;
+        }
+
+        private static JObject Describe(Material m)
+        {
+            var shader = m.shader;
+            var props = new JObject();
+            if (shader != null)
+            {
+                var n = shader.GetPropertyCount();
+                for (var i = 0; i < n; i++)
+                {
+                    var name = shader.GetPropertyName(i);
+                    var type = shader.GetPropertyType(i);
+                    JToken value;
+                    switch (type)
+                    {
+                        case ShaderPropertyType.Color:
+                            value = Json.C(m.GetColor(name));
+                            break;
+                        case ShaderPropertyType.Vector:
+                            value = Json.V4(m.GetVector(name));
+                            break;
+                        case ShaderPropertyType.Float:
+                        case ShaderPropertyType.Range:
+                            value = m.GetFloat(name);
+                            break;
+                        case ShaderPropertyType.Texture:
+                            var t = m.GetTexture(name);
+                            value = t == null ? JValue.CreateNull() : new JObject { ["name"] = t.name, ["width"] = t.width, ["height"] = t.height };
+                            break;
+                        default:
+                            value = m.GetInt(name);
+                            break;
+                    }
+                    props[name] = new JObject { ["type"] = type.ToString(), ["value"] = value };
+                }
+            }
+            return new JObject
+            {
+                ["name"] = m.name,
+                ["shader"] = shader != null ? shader.name : null,
+                ["render_queue"] = m.renderQueue,
+                ["keywords"] = new JArray(m.shaderKeywords ?? new string[0]),
+                ["properties"] = props,
+            };
+        }
+    }
+
+    internal sealed class TileAssetTable
+    {
+        private readonly SpriteTable _sprites;
+        private readonly Dictionary<string, TileBase> _tiles = new Dictionary<string, TileBase>();
+
+        internal TileAssetTable(SpriteTable sprites)
+        {
+            _sprites = sprites;
+        }
+
+        internal JToken Ref(TileBase tile)
+        {
+            if (tile == null)
+            {
+                return JValue.CreateNull();
+            }
+            var key = Keys.Of(tile);
+            _tiles[key] = tile;
+            return key;
+        }
+
+        internal JObject ToJson()
+        {
+            var table = new JObject();
+            foreach (var kv in _tiles)
+            {
+                var entry = new JObject
+                {
+                    ["name"] = kv.Value.name,
+                    ["type"] = kv.Value.GetType().FullName,
+                };
+                if (kv.Value is Tile t)
+                {
+                    entry["sprite"] = _sprites.Ref(t.sprite);
+                    entry["color"] = Json.C(t.color);
+                    entry["flags"] = t.flags.ToString();
+                    entry["collider_type"] = t.colliderType.ToString();
+                    entry["transform"] = Json.M(t.transform);
+                }
+                table[kv.Key] = entry;
+            }
+            return table;
+        }
+    }
+}

@@ -1,0 +1,13 @@
+Local.props
+bin/
+obj/
+*.user
+.vs/
+.idea/
+CUWorldExport/
+*.cuwe.zip
+*.cuwe.zip.partial
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/

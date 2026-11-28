@@ -1,0 +1,335 @@
+# CUWE export format, schema version 1
+
+Created: 2026-11-28.
+
+One export holds one generated layer of Casualties Unknown at one moment. The game has no world seed, so each export is one random sample of that layer.
+
+The export is a single ZIP file named `<UTC time>-L<layer>-<biome title>.cuwe.zip`, with all files at the archive root. With `PackZip = false` the mod writes the same files into a plain directory named `<UTC time>-L<layer>-<biome title>`. Readers must accept both.
+
+The name is informative; readers take layer data from `world.json`. `<UTC time>` is `yyyyMMddTHHmmssZ`. `<layer>` is the 0-based `biomeDepth`. In `<biome title>`, every character that is not an ASCII letter or digit becomes `_`; leading and trailing `_` are removed, the result is cut to 40 characters, and an empty result becomes `layer`.
+
+All text files are UTF-8 JSON or JSON Lines (one JSON object per line). Binary grids are raw little-endian arrays without headers. Floats are written with round-trip precision. Non-finite floats are written as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`. Text is UTF-8 without a byte order mark. Hashes are lowercase hex.
+
+## Conventions
+
+### Coordinates
+
+- 1 block = 1 Unity unit. The y axis points up.
+- Block coordinates `(x, y)` run from `0` to `width - 1` and from `0` to `height - 1`.
+- World position of the centre of block `(x, y)`: `(x - halfWidth + 0.5, y - halfHeight + 0.5)`. This is `WorldGeneration.BlockToWorldPos`.
+- Chunks are `CHUNKSIZE × CHUNKSIZE` blocks (64 in 1.0.2). Chunk `(cx, cy)` covers blocks `cx*64 … cx*64+63`. Inside a chunk Tilemap, the cell for local block `(i, j)` is `(i - 32, j - 32)`.
+
+### Grid layout
+
+Every grid file stores `width × height` cells. The index of cell `(x, y)` is `x * height + y`. In NumPy: `np.frombuffer(data, dtype).reshape(width, height)`, then `grid[x, y]`.
+
+### References
+
+- `sprite`: a string key into `sprites.json`. `null` means no sprite.
+- `material`: a string key into `materials.json`.
+- Object references inside component field dumps: `{"$ref": <instance id>, "name": "...", "type": "..."}`. A destroyed Unity object is `{"$ref": null, "destroyed": true, "type": "..."}`.
+- Sprite, material and tile-asset keys are Unity instance ids written as strings.
+- A `$ref` can point to a GameObject, a component, or an asset. Only GameObjects have lines in `objects.jsonl`; component instance ids differ from the ids of their GameObjects.
+- Instance IDs are only valid inside one export.
+
+### Colours
+
+`[r, g, b, a]`, floats from 0 to 1, as Unity stores them (sRGB values for sprite tints).
+
+### Sorting
+
+A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <int>, "order": <int>}`. Order of drawing: `layer_value` first, then `order`. `world.json` lists all sorting layers.
+
+## Files
+
+| File | Required | Content |
+|---|---|---|
+| `manifest.json` | yes | Format, exporter, game, plugins, config, file list with hashes |
+| `world.json` | yes | Layer, run and world state |
+| `blocks.u16le.bin` | yes | Block id grid (`uint16`) |
+| `fluid.u8.bin` | yes | Fluid grid (`uint8`) |
+| `tile_xform.u8.bin` | yes | World tile orientation grid (`uint8`) |
+| `tile_xform_extra.jsonl` | yes | Tile matrices that do not fit `tile_xform.u8.bin` (may be empty) |
+| `chunks.json` | yes | Per-chunk state and backgrounds |
+| `palette.json` | yes | Block palette and tile assets |
+| `liquids.json` | yes | Liquid render information |
+| `liquids/<n>.png` | no | Liquid colour swatches |
+| `materials.json` | yes | Material table |
+| `objects.jsonl` | yes | All GameObjects of the active scene |
+| `tilemaps.jsonl` | yes | Tilemaps other than the world chunks (may be empty) |
+| `placements.jsonl` | yes | Generation-time placement log (may be empty) |
+| `overlays/block_damage.json` | yes | Block damage list |
+| `overlays/fungal_rain.png` | no | `WorldGeneration.fungalRainMap` |
+| `sprites.json` | yes | Sprite table |
+| `sprites/<sha1>.png` | no | Sprite pixels, named by SHA-1 of the PNG bytes |
+| `skipped.json` | yes | Skipped items and caught errors |
+
+### manifest.json
+
+```json
+{
+  "format": "cuwe",
+  "schema_version": 1,
+  "exporter": {"name": "CuWorldExport", "version": "0.1.0"},
+  "game": {"product": "...", "version": "...", "unity": "2022.3.62f3"},
+  "plugins": [{"guid": "...", "name": "...", "version": "..."}],
+  "config": {"force_tile_randomize": true, "include_sprites": true, "...": "..."},
+  "created_utc": "2026-11-28T12:00:00Z",
+  "duration_ms": 1234,
+  "timings_ms": {"force_randomize": 900, "object_walk": 300, "sprites": 200},
+  "placements_complete": true,
+  "warnings": ["..."],
+  "files": [{"path": "blocks.u16le.bin", "bytes": 2097152, "sha256": "...", "count": 1048576}]
+}
+```
+
+- `files` lists every other file in the export. `count` follows these rules:
+
+  | File | `count` |
+  |---|---|
+  | `*.bin` grids | cells (`width × height`) |
+  | `*.jsonl` | non-empty lines |
+  | JSON file whose top level is an array | its length |
+  | `chunks.json`, `palette.json`, `liquids.json` | length of `chunks`, `tiles`, `liquids` |
+  | `sprites.json`, `materials.json` | number of keys |
+  | other files | no `count` |
+- `placements_complete` is true only when the mod was loaded before the current layer started to generate.
+- `warnings` holds non-fatal problems, for example tilemap mismatches.
+
+### world.json
+
+| Key | Content |
+|---|---|
+| `layer` | `{"index": biomeDepth, "title": biomeTitles[biomeDepth], "override": "None" \| "Tutorial" \| "Debug"}` |
+| `run` | `isMercRun`, `unchippedMode`, `lineOfSight`, `totalTraveled`, `endlessLoops`, `runSettings` (object) |
+| `size` | `width`, `height`, `chunk_width`, `chunk_height`, `chunk_size`, `half_width`, `half_height` |
+| `modifiers` | Active layer modifiers: `[{"index", "type", "fields"}]` |
+| `environment` | `ambientTemperature`, `temperatureOffset`, `fogAmount`, `forceRain`, `specialLightEnable`, `allowEarthquakes`, `gravity` `[x, y]`, `background_color`, `sky_material` |
+| `time` | `timeSinceFinishedGeneration`, `layerTimeSpent`, `earthquakeTime`, `realTimeElapsed`, `radiation_line` `{"active", "y"}` |
+| `player` | `{"object": <id>, "char_type": <int>, "position": [x, y]}` or `null` |
+| `chip` | `{"object": <id>, "position": [x, y]}` or `null` |
+| `camera` | `{"position": [x, y, z], "orthographic_size": <float>}` |
+| `sorting_layers` | `[{"id", "name", "value"}]` |
+| `world_tilemap` | `renderer` (`sorting`, `sort_order`, `mode`, `material`), `tile_anchor`, `orientation`, `cell_size` of the world chunk Tilemaps |
+| `fluid_ids` | `FluidManager.WorldFluidToLiquidID` as an object, keyed by fluid value |
+| `fields` | `{"WorldGeneration": {...}, "FluidManager": {...}}` generic field dumps (see objects) |
+
+### blocks.u16le.bin
+
+`WorldGeneration.worldBlocks`. The value is an index into `palette.json` `tiles`. 0 is air.
+
+### fluid.u8.bin
+
+`FluidManager.fluid`. 0 is empty. A value `v > 0` is drawn by particle system `v - 1`, which is `liquids.json` `liquids[v - 1]`. `world.json` `fluid_ids` is keyed by `v` itself and gives the liquid item id the game uses when the fluid is collected (1 is `groundwater`; 6, magma, is empty).
+
+### tile_xform.u8.bin
+
+Orientation of each world tile, read from the chunk Tilemaps with `GetTransformMatrix`. The linear part of the matrix is `R(q) · diag(f, 1)`, where `R(q)` is a counter-clockwise rotation by `q × 90°` and `f` is −1 when mirrored.
+
+| Bits | Meaning |
+|---|---|
+| 0–1 | `q`, quarter turns counter-clockwise |
+| 2 | mirrored: x is negated before the rotation |
+| 3–6 | reserved, always 0 |
+| 7 | the matrix is not `R(q) · diag(f, 1)` with zero translation and an identity z/w part; see `tile_xform_extra.jsonl`. Bits 0–6 are 0 when bit 7 is set |
+
+Mirroring both axes is the same as a 180° rotation, so the game's flip X + flip Y is stored as `q + 2` without bit 2.
+
+`tile_xform_extra.jsonl` lines: `{"x": <block x>, "y": <block y>, "m": [16 floats, column-major]}`.
+
+A chunk whose `randomize` is `none` still has identity matrices. See `chunks.json`.
+
+### chunks.json
+
+```json
+{
+  "chunk_width": 16, "chunk_height": 16,
+  "chunks": [{
+    "cx": 0, "cy": 0,
+    "randomize": "natural",
+    "renderer_enabled": false,
+    "tilemap_object": 123,
+    "tile_mismatches": 0,
+    "background": {"object": 456, "sprite": "...", "color": [...], "sorting": {...}, "material": "...", "draw_mode": "Tiled", "size": [64, 64], "position": [x, y, z]}
+  }]
+}
+```
+
+- `randomize`:
+  - `natural`: the game randomised the chunk because it was on screen.
+  - `forced`: the exporter ran the game's own `ChunkScript.RandomizeTiles` before reading.
+  - `none`: never randomised (forcing disabled).
+- `tile_mismatches` counts cells where the Tilemap tile is not `palette.tiles[block]`.
+- `background` is the `ChunkBack` SpriteRenderer, or `null`.
+
+### palette.json
+
+```json
+{
+  "tiles": [{"index": 0, "asset": null, "block_info": {...}}, {"index": 1, "asset": "789", "block_info": {"name": "...", "health": 1.0, "noVariation": false, "...": "..."}}],
+  "tile_assets": {"789": {"name": "...", "type": "Tile", "sprite": "...", "color": [...], "flags": "...", "collider_type": "...", "transform": [16 floats]}},
+  "biome_titles": ["..."],
+  "tile_colors_unused": [[...]],
+  "special_null_tile": "790"
+}
+```
+
+- `tiles[i]` describes block id `i`. `asset` is a key into `tile_assets`.
+- `block_info` is the result of `WorldGeneration.GetBlockInfo(i)`, a pure lookup.
+- `tile_assets` holds every tile asset found in the world palette and in `tilemaps.jsonl`.
+- `tile_colors_unused` is `WorldGeneration.tileColors`. The game never reads it. Do not use it as a render colour.
+
+### liquids.json
+
+```json
+{
+  "liquids": [{
+    "type": 0, "fluid_value": 1, "id": "groundwater",
+    "particle_object": "<prefab name>", "material": "...", "sorting": {...},
+    "swatch": "liquids/0.png",
+    "start_color": [...], "start_size": 1.25
+  }],
+  "surface_rule": {"cell_size": 1.25, "surface_height": 0.625, "surface_offset_y": -0.3125}
+}
+```
+
+The game draws liquids as particles, one per filled cell, only near the camera. Each particle is a `cell_size` square centred on the block centre. Cell `(x, y)` is a surface cell when `fluid[x, y+1] == 0 && (fluid[x+1, y] == 0 || fluid[x-1, y] == 0)`; only the fluid grid matters, not blocks. Cells outside the grid count as 0 (the game never draws the outermost cells). A surface cell is `surface_height` tall and its centre moves by `surface_offset_y`. With this rule the inner top cells of a flat pool stay full height; only top cells next to an empty side are halved. `FluidManager.liquidColors` is not a render colour; its alpha is about 0. The swatch is the particle material rendered into a 32×32 texture. Treat it as best effort and compare it with `materials.json`.
+
+### materials.json
+
+`{"<key>": {"name", "shader", "render_queue", "keywords": [...], "properties": {"_Name": {"type": "Color" | "Float" | "Range" | "Vector" | "Texture" | "Int", "value": ...}}}}`
+
+A Texture value is `{"name", "width", "height"}` or `null`.
+
+### objects.jsonl
+
+One line per GameObject. The exporter walks all root objects of the active scene and their children, including inactive ones. Objects of the `DontDestroyOnLoad` scene and assets are not included.
+
+```json
+{
+  "id": 1000, "parent": null, "path": "Experiment(Clone)/Body/Head",
+  "name": "Head", "base_name": "Head",
+  "active_self": true, "active_in_hierarchy": true,
+  "tag": "Untagged", "layer": 0,
+  "position": [x, y, z], "rotation": [x, y, z, w], "euler_z": 0.0, "lossy_scale": [x, y, z],
+  "local": {"position": [...], "rotation": [...], "scale": [...]},
+  "category": "player",
+  "chunk": [cx, cy], "chunk_active": true,
+  "in_container": null,
+  "components": [{"type": "UnityEngine.SpriteRenderer", "...": "..."}]
+}
+```
+
+- `base_name` removes `(Clone)` suffixes. `tag` can be `null` when Unity cannot read it. `euler_z` is in degrees from 0 to 360.
+- `category` is a hint. Renderers may override it.
+
+  | Category | Meaning |
+  |---|---|
+  | `terrain` | World chunk Tilemaps and their `ChunkBack` backgrounds. Their content is already in the grid files and `chunks.json` |
+  | `world` | Generated content: entities, items, structure parts |
+  | `player` | The player character and everything under it |
+  | `camera` | Objects under the main camera |
+  | `ui` | Objects under a Canvas |
+  | `overlay` | Line of sight, radiation line and similar full-screen helpers |
+  | `fx` | Short-lived effects (hit flash, damage numbers, dust, explosions, block cracks) |
+  | `scene` | Objects that come from the scene file: backdrop, border walls, managers |
+- `chunk` is the chunk under the object position, or `null` outside the world; `chunk_active` is then `null` too. `chunk_active` is true when that chunk's renderer was enabled. Only active chunks run physics, AI and IK, so positions in inactive chunks can be unsettled.
+- `in_container` is the object id of the nearest ancestor with a `Container` component.
+
+#### Components
+
+The Transform is not listed; its data is in the object keys. Every component has `type` (full type name) and `enabled` when it has one. A missing script is `{"type": "<missing script>"}`. A component that failed to serialise has `$error`. Known Unity types add the keys below. Assembly-CSharp types add `fields`. Other types only have `type`.
+
+| Type | Extra keys |
+|---|---|
+| `SpriteRenderer` | `sprite`, `color`, `flip_x`, `flip_y`, `draw_mode`, `size`, `tile_mode`, `mask_interaction`, `sorting`, `material`, `bounds` `{"min", "max"}` |
+| `LineRenderer` | `use_world_space`, `positions`, `loop`, `start_width`, `end_width`, `width_multiplier`, `start_color`, `end_color`, `material`, `sorting` |
+| `TrailRenderer`, `MeshRenderer` | `material`, `sorting`, `bounds` |
+| `ParticleSystem` | `particle_count`, `max_particles`, `is_playing`, `start_color`, `start_size`, `material`, `sorting`, `render_mode` |
+| `Light2D` | `light_type`, `color`, `intensity`, `inner_radius`, `outer_radius`, `inner_angle`, `outer_angle`, `falloff_intensity`, `sorting_layers` (sorting layer ids, or `null`) |
+| `TMP_Text` (TextMeshPro) | `text`, `color`, `font_size` |
+| `Rigidbody2D` | `body_type`, `simulated`, `velocity`, `angular_velocity`, `sleeping`, `mass`, `gravity_scale` |
+| `Collider2D` | `is_trigger`, `bounds` |
+| `Tilemap` | `tilemap`: id of the record in `tilemaps.jsonl` (`null` for world chunks) |
+| `TilemapRenderer`, `ParticleSystemRenderer` | nothing extra; written with their Tilemap or ParticleSystem |
+| `Animator` | `controller` (name or `null`), `speed` |
+| `Camera` | `orthographic_size` |
+
+#### Field dumps
+
+`fields` is a generic dump of all instance fields of an Assembly-CSharp component, public and private, read by reflection. Property getters and game methods are never called, so the dump has no side effects.
+
+- Primitives and strings are written as they are. Enums are written as their name.
+- `Vector2/3/4`, `Vector2Int/3Int`, `Quaternion` and `Color` become arrays. `Rect` becomes `{"x", "y", "w", "h"}`. `Bounds` becomes `{"center", "size"}`.
+- Unity objects become references (see Conventions).
+- Arrays, lists and other `IList` collections become arrays. Collections longer than the configured limit become `{"$truncated": <length>, "items": [first items]}`. Multi-dimensional arrays become `{"$multidim": [lengths]}` without content.
+- Dictionaries become `[[key, value], ...]`.
+- Other plain C# objects become `{"$type": "...", "fields": {...}}` up to the configured depth. Deeper objects become `{"$type": "..."}`.
+- Delegates, events, coroutines and pointers become `{"$type": "..."}`.
+- A field that throws becomes `{"$error": "..."}`.
+
+### tilemaps.jsonl
+
+One line per Tilemap that is not a world chunk, for example structure background tilemaps.
+
+```json
+{
+  "id": 1, "object": 555, "path": "...",
+  "cell_bounds": {"min": [x, y, z], "size": [x, y, z]},
+  "tile_anchor": [...], "orientation": "XY", "color": [...],
+  "position": [...], "lossy_scale": [...], "rotation": [...],
+  "renderer": {"enabled": true, "sorting": {...}, "material": "...", "mode": "Chunk", "sort_order": "BottomLeft"},
+  "cells": [[x, y, "<tile asset>", <xform>, [r, g, b, a] | null]]
+}
+```
+
+Cells hold only non-empty cells. `<xform>` uses the same code as `tile_xform.u8.bin`. When bit 7 is set, a sixth element holds the 16 matrix floats.
+
+### placements.jsonl
+
+The mod patches generation methods with Harmony postfixes and logs each call:
+
+```json
+{"seq": 0, "method": "GenerateObjectAtPos", "space": "block", "pos": [x, y],
+ "tilemap": {"name": "...", "root": "...", "cell_bounds": {...}}, "prefab": null,
+ "args": {"blockChance": 0.75, "genMode": true}, "during_generation": true, "biome_depth": 3}
+```
+
+| Method | `space` | Meaning of `pos` |
+|---|---|---|
+| `GenerateObjectAtPos`, `GenerateObjectAtPosFast` | `block` | Block that receives tilemap cell (0, 0) |
+| `GenerateEntityAtPos` | `world` | World position given to the method (the method subtracts 0.5 before placing children); `prefab` is the name of the prefab GameObject |
+| `GenerateTree`, `GenerateBigMushroom` | `block` | Root block |
+
+`tilemap.cell_bounds` has the same shape as in `tilemaps.jsonl`. The log restarts when the game starts to generate a new world. If the mod was loaded later, the file is empty and `placements_complete` is false.
+
+### overlays
+
+- `block_damage.json`: `[{"pos": [x, y], "damage": <float>}]` from `WorldGeneration.blockDamages`.
+- `fungal_rain.png`: `fungalRainMap` as PNG at the texture's own size, when present. As with all PNGs here, the top image row is the highest texture row (largest y).
+
+### sprites.json
+
+```json
+{"<key>": {"name": "...", "texture": "...", "texture_size": [w, h],
+           "rect": [x, y, w, h], "texture_rect": [x, y, w, h], "texture_rect_offset": [x, y],
+           "pivot": [px, py], "pixels_per_unit": 8.0, "border": [l, b, r, t],
+           "packed": false, "png_rect": [x, y, w, h], "png": "sprites/<sha1>.png"}}
+```
+
+- `rect` and `pivot` are in pixels; `pivot` is measured from the bottom-left of `rect`. All rects are `[x, y, w, h]` with y measured upwards from the bottom of the texture.
+- `png` holds the texture pixels inside `png_rect`: `texture_rect` (or `rect` when `texture_rect` is `null`, which happens for tightly packed sprites), rounded outwards to whole pixels and clipped to the texture. It is `null` when sprites are not included or reading failed.
+- Placing the PNG: its bottom-left corner sits at `texture_rect_offset + png_rect.xy − texture_rect.xy` pixels from the bottom-left of `rect`. When `texture_rect` is `null`, use `png_rect.xy − rect.xy`, or for packed sprites treat the PNG as covering the whole `rect`.
+- Packed atlas sprites have `packed: true`. When `texture_rect` cannot be read, `uv_rect` is the bounding box of the sprite UVs in the atlas, and `png_rect` is taken from it. The 1.0.2 game uses no sprite atlases.
+- An entry that failed is `{"png": null, "$error": "..."}`.
+- Several keys can share one PNG.
+
+### skipped.json
+
+`{"counts": {"<reason>": <int>}, "samples": {"<reason>": ["<path>", ...]}, "errors": [{"path", "component", "message"}], "error_count": <int>}`
+
+Reasons have the form `component-type-only:<type>` for components that are listed by type name only. `errors` keeps the first 500 errors; `error_count` is the total.
+
+## Versioning
+
+Additions that old readers can ignore keep `schema_version` 1. Changes that break readers increase it.
