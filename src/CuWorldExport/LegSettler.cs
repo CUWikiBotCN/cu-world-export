@@ -15,9 +15,11 @@ namespace CuWorldExport
     {
         private const int Frames = 60;
 
-        // GrabberPlant tips wander for this long (at 60 frames per second) before export.
-        private const int PlantFrames = 1800;
-        private const float PlantDt = 1f / 60f;
+        // GrabberPlant tips wander for PlantFrames steps of PlantDt (15 s) before export.
+        // Each step costs two Physics2D queries; 1800 steps of 1/60 s took about 4.3 s
+        // for 67 plants (rounds 7 and 8), so the walk uses coarser steps.
+        private const int PlantFrames = 300;
+        private const float PlantDt = 0.05f;
 
         private static readonly MethodInfo IkUpdate = AccessTools.Method(typeof(IKHandle), "Update");
         private static readonly FieldInfo PlantNoise = AccessTools.Field(typeof(GrabberPlant), "moveNoise");
@@ -114,10 +116,9 @@ namespace CuWorldExport
         // A far GrabberPlant never ran Update, so its tip is still at Vector2.up, and the IK
         // folds the whole tentacle next to the root. This repeats the tip walk of
         // GrabberPlant.Update (holding nothing, time scale 1) with the plant's own noise and
-        // offset, and runs the IK every frame, so the tentacle takes the curled pose it has
+        // offset, and runs the IK every step, so the tentacle takes the curled pose it has
         // in game. Ground checks use read-only Physics2D queries. IKHandle.Update runs once
-        // at the end: calling it every frame wrote 41 LineRenderer points per frame and
-        // took 4.7 s for 67 plants (round 7).
+        // at the end to write the LineRenderer.
         private static void WanderPlant(GrabberPlant plant, IKHandle ik)
         {
             var noise = (FastNoiseLite)PlantNoise.GetValue(plant);
