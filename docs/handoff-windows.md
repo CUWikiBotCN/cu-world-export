@@ -124,8 +124,6 @@ mod 必须在生成该层**之前**就已加载，否则 `placements.jsonl` 为�
 
 ### 每轮记录画面设置与状态
 
-### 每轮记录画面设置与状态
-
 截图前用只读的 HotRepl 命令记录：游戏设置（`pixelate`、`darkerbackground`、`bloom`、`fullscreen`、`filmgrain`、`brightness`、分辨率）、`PixelPerfectCamera` 的状态和放大倍数、角色类型、雾、全屏滤镜材质的参数（`PlayerCamera.main.mainScreenPass`、`blurPass`、`damagePass`、`bonusPass`）、渲染器特性是否启用、后处理 Volume 的组件。完整命令见交换目录里该轮的任务说明。
 
 ### 干净的对照图
