@@ -8,7 +8,8 @@ Notes for anyone who renders `.cuwe.zip` exports and wants the result to look li
 
 - `PixelPerfectCamera` is on by default (game setting `pixelate`): assets at 8 pixels per unit, reference resolution 562 × 316, grid snapping *Upscale Render Texture*. The scene is drawn at 8 px per unit and scaled up by an integer factor. At 1920 × 1080 the factor is 3: the game renders 640 × 360 pixels, the view is 80 × 45 units, and the orthographic size is 22.5. Screenshots show the 3 × 3 pixel blocks.
 - A map at 8 px per unit therefore has the game's own scene resolution.
-- Post-processing and the full-screen passes run at window resolution after the upscale (film grain varies inside the 3 × 3 blocks).
+- With `pixelate` off (the case on the machine used for the checks), the scene is drawn at window resolution. The orthographic size stays 22.5, so at 1080p sprites are point-sampled to 3 × 3 pixel blocks while lights, volumes and post-processing are smooth at full resolution. Downscaling a screenshot by 3 still gives an image that lines up with an 8 px per unit render.
+- Post-processing and the full-screen passes run at window resolution (film grain varies inside the 3 × 3 blocks).
 - The camera centre is kept within ±(half width − 40) of the layer centre.
 
 ## Colour space and blending
@@ -30,7 +31,7 @@ All lights in the exports are point or global `Light2D`s with blend style 0 (Mul
 ## Backgrounds
 
 - Each chunk has a `ChunkBack` sprite renderer, tiled over the chunk, colour 0.5 grey (0.2 with the game setting `darkerbackground`). Some layers stack a second one: layer 8 adds an unlit `ventsBackgroundGlow` (sorting order −9998) over the lit `ventsBackground`. `chunks.json` only describes the first renderer; the objects of category `terrain` named `ChunkBack` have all of them.
-- **Open**: on layer 8, renders with texture × 0.5 alpha blended in linear colour give clearly darker, less orange cracks than the game, whose crack cores are near white with a bright orange fringe. Texture, material (`Sprite-Unlit-Default`) and colour have been checked.
+- The layer 8 glow texture puts the cracks in its alpha channel (median alpha 2/255, a faint orange fringe, near-white cores). It is drawn as a normal unlit sprite: colour × 0.5, alpha blended in linear colour. A renderer that tiles sprites must keep partial alpha intact; compositing a tile onto a transparent image with itself as the mask multiplies colour by alpha and squares the alpha, which made the cracks about 3.7 times too dark.
 
 ## Liquids
 
@@ -53,7 +54,7 @@ Exports keep liquids where the game stopped simulating them; liquid near the cam
 
 ## Post-processing
 
-- One global `Volume`. `WorldGeneration.UpdateBiomePostProcess` assigns `biomeProfiles[biomeDepth]` (layers 0–1 Gravel, 2 Sand, 3 Wasteland, 4 Jungle, 5 Ice, 6 Fungus, 7 Crystal, 8 Hot, 9 WWMR, 10 Ascent) or the tutorial profile.
+- One global `Volume` (`ProcessVolume`). Its `sharedProfile` stays the tutorial profile; `WorldGeneration.UpdateBiomePostProcess` sets `volume.profile` (the instance that takes effect) to `biomeProfiles[biomeDepth]` (layers 0–1 Gravel, 2 Sand, 3 Wasteland, 4 Jungle, 5 Ice, 6 Fungus, 7 Crystal, 8 Hot, 9 WWMR, 10 Ascent) or the tutorial profile.
 - Colour grading is LDR (`m_ColorGradingMode: 0`): a 32³ LUT built by `LutBuilderLdr`, indexed with linear colour after post exposure and a clamp to [0, 1].
 - Bloom (game setting `bloom`, on by default): profiles use threshold 0.975, intensity 8, scatter 0.7, clamp 1.2 (one profile has intensity 12, another threshold 1.2). It runs at window resolution with at most 6 mips, so its radius in world units shrinks on larger screens.
 - Film grain (game setting `filmgrain`) and lens dirt are screen effects.
@@ -90,5 +91,7 @@ The posterize gives dark areas their look: only the sRGB codes of the 1/124 leve
 
 - Take screenshots with `ScreenCapture.CaptureScreenshot` (the frame buffer without the window frame) and record `Camera.main.transform.position`. At 1920 × 1080, scale the screenshot down by 3 to get the game's 8 px per unit image and render the same 80 × 45 unit view.
 - Record the settings above and the full-screen pass parameters with each set of screenshots; compare dark areas with the posterize levels in mind.
-- Compare area means rather than single pixels: film grain adds strong per-pixel noise. Turning off the full-screen passes and film grain at runtime (renderer features `SetActive(false)`, the profile's `FilmGrain.active = false`) gives clean images for calibration; turn them back on afterwards.
+- Compare area means rather than single pixels: film grain adds strong per-pixel noise. Turning off the full-screen passes and film grain at runtime (renderer features `SetActive(false)`, `FilmGrain.active = false` on `volume.profile`, not `sharedProfile`) gives clean images for calibration; turn them back on afterwards.
+- A screenshot taken after the character moved away from where it stood at export time has the character's own light (`EyeLight`, intensity 1, radius 26) in a different place; move the character's lights to the screenshot position before comparing.
+- Results on 2026-11-29 (layer 0, clean screenshot, same export): lighting and grading within 6 % (median linear luminance ratio 0.94, log deviation 0.056); bloom adds 0.00132 on average in the game and 0.00127 in the renderer (spatial correlation 0.88); the full-screen passes darken by 0.00286 and 0.00268.
 - Screenshots and exports must come from the same generated layer; going back to a layer with `skiplayer` generates a new one.

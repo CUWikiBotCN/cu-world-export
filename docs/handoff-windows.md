@@ -127,7 +127,7 @@ mod 必须在生成该层**之前**就已加载，否则 `placements.jsonl` 为�
 同一位置拍三张：正常；关掉 4 个全屏滤镜特性和胶片颗粒；再关掉泛光。
 
 - 渲染器特性：通过 `UniversalRenderPipelineAsset` 的私有字段 `m_RendererDataList` 取得渲染器数据，对 `rendererFeatures` 逐个 `SetActive(false/true)`。
-- 胶片颗粒与泛光：对全局 Volume 的 `sharedProfile.components` 中的 `FilmGrain`、`Bloom` 设置 `active`。
+- 胶片颗粒与泛光：对全局 Volume 的 `profile`（实际生效的实例；`sharedProfile` 一直是教程配置）的 `components` 中的 `FilmGrain`、`Bloom` 设置 `active`。
 - 这些改动只在内存里，切层时游戏会重设后处理；每组在同一层拍完并恢复，恢复后再读一次确认。
 
 ### 教训
@@ -135,4 +135,8 @@ mod 必须在生成该层**之前**就已加载，否则 `placements.jsonl` 为�
 - 切层（`skiplayer`）前后都保持 noclip。关掉 noclip 会让角色落在新层出生点，可能被附近的抓取草抓住。
 - 不要改写没有写进任务说明的游戏状态（例如地震计时器）；确需改动时先问用户，并在报告里写明原值、新值和时间。
 - 游戏启动时才重写 `LogOutput.log`。判断启动完成前，先确认文件的修改时间晚于本次启动，否则读到的是上一轮的旧日志。
-- 找液体等目标位置时，先排除离抓取草、荆背兽 60 格以内的候选。
+- 找液体等目标位置时，先排除离抓取草、荆背兽 60 格以内的候选。每次拍摄前重新枚举场景对象，不要跨帧持有对象列表（对象可能已被销毁）。
+- `PixelPerfectCamera` 在 URP 14 中不在 `UnityEngine.Rendering.Universal` 命名空间里，按类型名在相机组件中查找更稳妥。
+- 全屏滤镜材质和渲染器特性的对应：`mainScreenPass` → `EffectsPass`，`blurPass` → `BonusScreenPass`，`damagePass` → `DamagePass`，`bonusPass` → `AberPass`。
+- 一组对照图要在一次 HotRepl 调用里、相邻几帧内拍完（第八轮第 0 层三张相隔 0.66 秒）；分多次调用可能超时，组内间隔也会变长。导出完成的提示会出现在画面上，等它消失后再拍。
+- 截图时角色若已离开导出时的位置，角色自己的灯也跟着移动，报告里要写明截图时角色的位置。
