@@ -1,0 +1,94 @@
+# How the game draws a frame
+
+Created: 2026-11-29.
+
+Notes for anyone who renders `.cuwe.zip` exports and wants the result to look like the game. They describe Casualties Unknown 1.0.2 (Unity 2022.3.62f3, URP 14 with the 2D renderer). The findings come from the game's project settings and assets, the disassembled fragment programs of its shaders, and in-game screenshots compared pixel by pixel with renders of the same view (2026-11-28 to 2026-11-29). Sections marked **open** are not resolved.
+
+## Camera and resolution
+
+- `PixelPerfectCamera` is on by default (game setting `pixelate`): assets at 8 pixels per unit, reference resolution 562 × 316, grid snapping *Upscale Render Texture*. The scene is drawn at 8 px per unit and scaled up by an integer factor. At 1920 × 1080 the factor is 3: the game renders 640 × 360 pixels, the view is 80 × 45 units, and the orthographic size is 22.5. Screenshots show the 3 × 3 pixel blocks.
+- A map at 8 px per unit therefore has the game's own scene resolution.
+- Post-processing and the full-screen passes run at window resolution after the upscale (film grain varies inside the 3 × 3 blocks).
+- The camera centre is kept within ±(half width − 40) of the layer centre.
+
+## Colour space and blending
+
+- The project uses linear colour space. Textures marked sRGB are decoded when sampled, renderer colours (`SpriteRenderer.color`) are converted to linear, and alpha blending happens in linear colour. Blending in sRGB instead makes faint overlays on dark ground far too dim (half white over black is sRGB 188, not 128).
+- The camera and the URP asset have HDR on (`m_HDR`, `m_SupportsHDR`), so values above 1 reach bloom and grading.
+
+## 2D lights
+
+All lights in the exports are point or global `Light2D`s with blend style 0 (Multiply), additive overlap, no cookies and no shadows.
+
+- **Colour**: URP uploads `intensity × color.a × color` with `SetGlobalColor`. Global shader colours are not converted to linear, so the inspector values act as linear values. Converting them makes lights about 3 times too dark at intensity 0.4.
+- **Attenuation**: `saturate((1 − d / outer) / (1 − inner / outer))`, times the spot term for cones under 360° (the cone points along the light's local up axis), then looked up in `FalloffLookupTexture` (x: attenuation, y: `falloffIntensity`).
+- **The falloff texture is sRGB** (`sRGBTexture: 1` in URP's package and in the game), so every lookup is decoded to linear. With falloff 0.5 the light at half the radius is 0.21 of full, not 0.5. A render that skips the decode lights far too much.
+- **Lit sprites**: `colour × light` for Multiply. Unlit materials ignore lights.
+- **Light volumes** (`volumeIntensityEnabled`): URP adds `volumeIntensity × light colour × attenuation` to the camera image (blend One One) after the batch of the highest sorting layer the light applies to.
+- Checked against a screenshot of the layer 0 spawn: the light recovered from the screenshot (inverse grading divided by sprite colour) matches this model with a median ratio of 0.85; the alternatives (no decode, or converted colours) are off by factors of 2 to 3.
+
+## Backgrounds
+
+- Each chunk has a `ChunkBack` sprite renderer, tiled over the chunk, colour 0.5 grey (0.2 with the game setting `darkerbackground`). Some layers stack a second one: layer 8 adds an unlit `ventsBackgroundGlow` (sorting order −9998) over the lit `ventsBackground`. `chunks.json` only describes the first renderer; the objects of category `terrain` named `ChunkBack` have all of them.
+- **Open**: on layer 8, renders with texture × 0.5 alpha blended in linear colour give clearly darker, less orange cracks than the game, whose crack cores are near white with a bright orange fringe. Texture, material (`Sprite-Unlit-Default`) and colour have been checked.
+
+## Liquids
+
+`FluidManager.RenderFluids` draws one particle per liquid cell (only `1 ≤ x < width − 2`, `1 ≤ y < height − 2`):
+
+- Full cells: 1.25 × 1.25 units, centred, so neighbours overlap by 0.125 units on each side.
+- Surface cells (no liquid above and at least one side open): 1.25 × 0.625 units, moved down 0.3125. A flat surface's middle cells have liquid on both sides and stay full.
+- Particles are drawn in x-then-y order with alpha blending.
+
+The particle materials are shader graphs:
+
+| Liquid | Look |
+|---|---|
+| Groundwater, dirty water, sap, oil, algae | A texture sampled in screen space, displaced per particle by two layers of value noise that move with time; alpha from the texture's blue channel and the 10 × 10 `LIQUIDCIRCLE` mask, so overlaps are denser and particle corners fainter. The colour is multiplied by the particle's start colour. Algae adds bright green Voronoi dots, one cell per unit in world space |
+| Groundwater | Blends 50 % of the camera sorting layer texture (the image after the Default layer, `m_CameraSortingLayersTextureBound: 0`), sampled at `(x + 0.15 r, 1.1 − y + 0.15 g)` in screen uv with `r`, `g` from the water texture: the screen mirrored about the line 55 % up from the bottom. It depends on the camera |
+| Magma | World-space texture displaced by Perlin noise, multiplied by the larger of the 2D light and an emission map, opaque, no mask |
+| Red sludge | World-space texture, opaque |
+
+Exports keep liquids where the game stopped simulating them; liquid near the camera keeps flowing in game, so a renderer may want to settle the grid first (port of `FluidManager.SimulationStep`).
+
+## Post-processing
+
+- One global `Volume`. `WorldGeneration.UpdateBiomePostProcess` assigns `biomeProfiles[biomeDepth]` (layers 0–1 Gravel, 2 Sand, 3 Wasteland, 4 Jungle, 5 Ice, 6 Fungus, 7 Crystal, 8 Hot, 9 WWMR, 10 Ascent) or the tutorial profile.
+- Colour grading is LDR (`m_ColorGradingMode: 0`): a 32³ LUT built by `LutBuilderLdr`, indexed with linear colour after post exposure and a clamp to [0, 1].
+- Bloom (game setting `bloom`, on by default): profiles use threshold 0.975, intensity 8, scatter 0.7, clamp 1.2 (one profile has intensity 12, another threshold 1.2). It runs at window resolution with at most 6 mips, so its radius in world units shrinks on larger screens.
+- Film grain (game setting `filmgrain`) and lens dirt are screen effects.
+
+## Full-screen passes
+
+`Renderer2D` has four `FullScreenPassRendererFeature`s after post-processing (injection point 600): `BonusScreenPass` (blur, hunger, droplets), `DamagePass` (blood loss, eye damage, radiation), `EffectsPass` (shader `ScreenPass`) and `AberPass` (aberration, distortion). `PlayerCamera.HandleScreenShaders` sets their parameters every frame from the character's state; for a healthy, rested character outside fog they are mostly neutral.
+
+`ScreenPass` ends with:
+
+1. `c = saturate(c × _BrightMult)` (on layer 0, `_BrightMult` rises from 0 to 1 within about 7.5 s after the layer finished generating);
+2. `c = lerp(c, sqrt(c), _NightVisAmount)`;
+3. **posterize**: `c = floor(c × _PosterizeSteps) / _PosterizeSteps`, with `_PosterizeSteps` 124 (800 for character type 1);
+4. `c = lerp(c, sqrt(c), _Brightness)`, `_Brightness` being the game setting `brightness`.
+
+The posterize gives dark areas their look: only the sRGB codes of the 1/124 levels appear (0, 22, 34, 43, 50, 56, …), dim greys that grade to blue lose red and green entirely, and light volumes end in a hard edge where they fall below 1/124 (the lifepod light, radius 35, stops at about 24 to 26 units). Earlier in the pass there is a sharpen at screen resolution (amount 0.4 at full stamina), a white balance driven by body temperature, saturation driven by blood and stimulants, and other state effects.
+
+## Game settings and state that change the picture
+
+| Setting or state | Default | Effect |
+|---|---|---|
+| `pixelate` | on | Pixel-perfect upscale (see Camera) |
+| resolution, full screen | — | Upscale factor, view size, bloom radius |
+| `bloom` | on | Bloom |
+| `filmgrain` | 1 | Film grain strength |
+| `brightness` | 0 | Square-root brightening after the posterize |
+| `darkerbackground` | off | Background colour 0.5 or 0.2 |
+| run setting `ambientlight` | none | Global light |
+| character type | — | Type 1: 800 posterize levels, night vision 0.2 |
+| layer 0 start | — | Fades in over about 7.5 s |
+| body state | healthy | Pain, blood loss, stamina, cold, heat, hunger, thirst, insanity, dirt, stimulants and fog all change the full-screen passes |
+
+## Comparing a render with a screenshot
+
+- Take screenshots with `ScreenCapture.CaptureScreenshot` (the frame buffer without the window frame) and record `Camera.main.transform.position`. At 1920 × 1080, scale the screenshot down by 3 to get the game's 8 px per unit image and render the same 80 × 45 unit view.
+- Record the settings above and the full-screen pass parameters with each set of screenshots; compare dark areas with the posterize levels in mind.
+- Compare area means rather than single pixels: film grain adds strong per-pixel noise. Turning off the full-screen passes and film grain at runtime (renderer features `SetActive(false)`, the profile's `FilmGrain.active = false`) gives clean images for calibration; turn them back on afterwards.
+- Screenshots and exports must come from the same generated layer; going back to a layer with `skiplayer` generates a new one.

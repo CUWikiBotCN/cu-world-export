@@ -102,3 +102,37 @@ mod 必须在生成该层**之前**就已加载，否则 `placements.jsonl` 为�
      ```
 
 5. 把三个 `.cuwe.zip`、截图、`LogOutput.log` 和报告放进 `<DROP>`。
+
+## 画面对照轮的通用做法（2026-11-29 追加）
+
+渲染器靠游戏内截图校准。第七、八轮总结出的做法，之后的对照轮沿用。游戏画面是怎么生成的，见 [game-rendering.md](game-rendering.md)。
+
+### 任务说明怎么写
+
+- 执行代理可能不带之前的上下文。每轮写一份独立的任务说明：背景、位置、规则、工具、命令、步骤、回传清单、交回前自查，不依赖前几轮的文字。
+- 写明哪些运行时改动允许、怎样恢复、恢复后怎样确认；其余游戏状态一律不改。
+
+### 截图
+
+- 用 HotRepl 调用 `UnityEngine.ScreenCapture.CaptureScreenshot(@"<DROP>\<文件名>.png")`，得到不含窗口边框的帧缓冲。每张记下 `Camera.main.transform.position`。
+- 不开 `fullbright`（只用于人工辨认颜色，不能作为光照对照）；关掉控制台（`ConsoleScript.instance.active = false`）和性能插件的 HUD；角色停下后等 3 秒再拍。第 0 层开局约 7.5 秒内画面会渐亮，至少等 10 秒。
+- 截图和导出必须来自同一次生成的地层。
+
+### 每轮记录画面设置与状态
+
+截图前用只读的 HotRepl 命令记录：游戏设置（`pixelate`、`darkerbackground`、`bloom`、`fullscreen`、`filmgrain`、`brightness`、分辨率）、`PixelPerfectCamera` 的状态和放大倍数、角色类型、雾、全屏滤镜材质的参数（`PlayerCamera.main.mainScreenPass`、`blurPass`、`damagePass`、`bonusPass`）、渲染器特性是否启用、后处理 Volume 的组件。完整命令见交换目录里该轮的任务说明。
+
+### 干净的对照图
+
+同一位置拍三张：正常；关掉 4 个全屏滤镜特性和胶片颗粒；再关掉泛光。
+
+- 渲染器特性：通过 `UniversalRenderPipelineAsset` 的私有字段 `m_RendererDataList` 取得渲染器数据，对 `rendererFeatures` 逐个 `SetActive(false/true)`。
+- 胶片颗粒与泛光：对全局 Volume 的 `sharedProfile.components` 中的 `FilmGrain`、`Bloom` 设置 `active`。
+- 这些改动只在内存里，切层时游戏会重设后处理；每组在同一层拍完并恢复，恢复后再读一次确认。
+
+### 教训
+
+- 切层（`skiplayer`）前后都保持 noclip。关掉 noclip 会让角色落在新层出生点，可能被附近的抓取草抓住。
+- 不要改写没有写进任务说明的游戏状态（例如地震计时器）；确需改动时先问用户，并在报告里写明原值、新值和时间。
+- 游戏启动时才重写 `LogOutput.log`。判断启动完成前，先确认文件的修改时间晚于本次启动，否则读到的是上一轮的旧日志。
+- 找液体等目标位置时，先排除离抓取草、荆背兽 60 格以内的候选。

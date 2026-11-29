@@ -46,6 +46,8 @@ The game has no world seed, so every export is one random sample of the layer.
 
 `python/` holds `cuwe_reader`, the reference reader and validator. `examples/minimal/` creates a synthetic export without game assets and renders a simple preview. See their READMEs.
 
+To make a render look like the game, see [docs/game-rendering.md](docs/game-rendering.md): camera and resolution, colour space, 2D lights, liquids, post-processing, the full-screen passes and the settings that change the picture.
+
 ## Build
 
 Requires the .NET SDK (any version that can build `netstandard2.1`) and a local game install with BepInEx.
