@@ -9,7 +9,7 @@ A BepInEx 5 plugin for **Casualties Unknown** that exports the whole current lay
 ## Use
 
 1. Install BepInEx 5 (x64, Mono) for the game.
-2. Copy `CuWorldExport.dll` to `BepInEx/plugins/CuWorldExport/`.
+2. Download `CuWorldExport-<version>.zip` from [Releases](https://github.com/Werewolf-Wu/cu-world-export/releases) and extract it into the game folder, so that `CuWorldExport.dll` ends up in `BepInEx/plugins/CuWorldExport/`. Or build it yourself (see [Build](#build)).
 3. Start a **new** run or change layers after the plugin is loaded. Structure placements are only recorded while a layer generates.
 4. When the layer has finished generating, press **F9**. The file appears in `<game folder>/CUWorldExport/`.
 
@@ -59,6 +59,8 @@ dotnet build src/CuWorldExport/CuWorldExport.csproj -c Release
 ```
 
 The build references the game's assemblies from `GameDir`; nothing from the game is stored in this repository.
+
+Releases are built this way on a maintainer's machine and published by hand: the build needs the game's assemblies, which cannot be stored in this repository or in public CI. Each release lists the commit it was built from, the game and BepInEx versions it was tested with, and the SHA-256 of the DLL. The build is deterministic and the project maps local paths away, so anyone with the same game version and .NET SDK can rebuild the tag and compare. The DLL embeds the commit id in its informational version (`0.2.0+<commit>`).
 
 ## Legal
 
