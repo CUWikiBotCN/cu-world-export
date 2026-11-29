@@ -115,7 +115,9 @@ namespace CuWorldExport
         // folds the whole tentacle next to the root. This repeats the tip walk of
         // GrabberPlant.Update (holding nothing, time scale 1) with the plant's own noise and
         // offset, and runs the IK every frame, so the tentacle takes the curled pose it has
-        // in game. Ground checks use read-only Physics2D queries.
+        // in game. Ground checks use read-only Physics2D queries. IKHandle.Update runs once
+        // at the end: calling it every frame wrote 41 LineRenderer points per frame and
+        // took 4.7 s for 67 plants (round 7).
         private static void WanderPlant(GrabberPlant plant, IKHandle ik)
         {
             var noise = (FastNoiseLite)PlantNoise.GetValue(plant);
@@ -151,9 +153,11 @@ namespace CuWorldExport
                 {
                     tip = Vector2.Lerp(tip, Vector2.up * 2f, PlantDt * 2f);
                 }
-                IkUpdate.Invoke(ik, null);
+                // The IK step of IKHandle.Update; the LineRenderer is written once below.
+                ik.UpdateIK();
             }
             plant.tipPos = tip;
+            IkUpdate.Invoke(ik, null);
         }
 
         private static bool IsActive(WorldState ws, Transform t)
