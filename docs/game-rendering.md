@@ -62,6 +62,7 @@ Exports keep liquids where the game stopped simulating them; liquid near the cam
 ## Overlays and special lights
 
 - Fog (`FogShader`), rain (`RainShader`) and the blue heart's pulse ring (`BlueHeartPulseShader`, a 1000-unit square under `DOSPAWN` on layers 9 and 10 whose alpha is a ring around a moving radius) are sprite renderers that cover the whole layer and follow the view or time. Drawn as plain sprites they hide everything (layer 5 has fog at alpha 0.88); a map should skip them.
+- The Observer (the snail, `Observer`, sorting layer `Top`) follows the camera at `60 − biomeDepth` units (47.5 on layer 7) with alpha `clamp(1 − (d − 10) × 0.04, 0.1, 1)`, so it is normally off screen and faint and does not affect play. Only in an `immortalsnail` run does it chase the character at full alpha. A map can leave it out outside such runs.
 - Layer 9 lights the terrain with `WWMRLight`, a sprite light (cookie `wwmrLightmap`, 700 × 700 px at 2 px per unit, intensity 1.25) that `WWMRLight.Update` moves to 0.74 times the camera position. It has no fixed place on the map. The layer 9 profile also enables chromatic aberration and vignette.
 
 ## Full-screen passes
