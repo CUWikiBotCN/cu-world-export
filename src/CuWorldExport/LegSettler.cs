@@ -9,13 +9,19 @@ namespace CuWorldExport
 {
     // Creature legs (IKHandle) only update in active chunks, so far legs stay
     // collapsed at their spawn point. This runs the game's own leg update for
-    // those handles after setting targets (see below). Only leg state changes;
-    // AI, physics and spawning are not touched.
+    // those handles after setting targets (see below). Only leg state and the
+    // GrabberPlant tip change; AI, physics and spawning are not touched.
     internal static class LegSettler
     {
         private const int Frames = 60;
 
+        // GrabberPlant tips wander for this long (at 60 frames per second) before export.
+        private const int PlantFrames = 1800;
+        private const float PlantDt = 1f / 60f;
+
         private static readonly MethodInfo IkUpdate = AccessTools.Method(typeof(IKHandle), "Update");
+        private static readonly FieldInfo PlantNoise = AccessTools.Field(typeof(GrabberPlant), "moveNoise");
+        private static readonly FieldInfo PlantOffset = AccessTools.Field(typeof(GrabberPlant), "randOffset");
 
         internal static HashSet<int> Run(WorldState ws, ExportContext ctx)
         {
@@ -54,18 +60,33 @@ namespace CuWorldExport
                     spider.targets[i] = target;
                 }
             }
+            var plants = new HashSet<IKHandle>();
             foreach (var plant in Object.FindObjectsOfType<GrabberPlant>())
             {
                 var ik = plant.GetComponent<IKHandle>();
-                if (ik != null && !IsActive(ws, plant.transform))
+                if (ik == null || ik.lineRenderer == null || IsActive(ws, plant.transform))
                 {
-                    // GrabberPlant.Update aims the tip at tipPos when it holds nothing.
-                    ik.targetPos = plant.tipPos;
+                    continue;
+                }
+                try
+                {
+                    WanderPlant(plant, ik);
+                    plants.Add(ik);
+                    forced.Add(ik.gameObject.GetInstanceID());
+                }
+                catch (Exception e)
+                {
+                    ctx.Error(plant.name, "GrabberPlant tip", e);
+                }
+                finally
+                {
+                    ik.alwaysUpdate = false;
                 }
             }
             foreach (var ik in Object.FindObjectsOfType<IKHandle>())
             {
-                if (ik.alwaysUpdate || ik.doPos || ik.lineRenderer == null || IsActive(ws, ik.transform))
+                if (plants.Contains(ik) || ik.alwaysUpdate || ik.doPos || ik.lineRenderer == null
+                    || IsActive(ws, ik.transform))
                 {
                     continue;
                 }
@@ -88,6 +109,51 @@ namespace CuWorldExport
                 }
             }
             return forced;
+        }
+
+        // A far GrabberPlant never ran Update, so its tip is still at Vector2.up, and the IK
+        // folds the whole tentacle next to the root. This repeats the tip walk of
+        // GrabberPlant.Update (holding nothing, time scale 1) with the plant's own noise and
+        // offset, and runs the IK every frame, so the tentacle takes the curled pose it has
+        // in game. Ground checks use read-only Physics2D queries.
+        private static void WanderPlant(GrabberPlant plant, IKHandle ik)
+        {
+            var noise = (FastNoiseLite)PlantNoise.GetValue(plant);
+            var offset = (float)PlantOffset.GetValue(plant);
+            if (noise == null)
+            {
+                throw new InvalidOperationException("GrabberPlant.Start has not run");
+            }
+            var ground = LayerMask.GetMask("Ground");
+            var tip = plant.tipPos;
+            ik.alwaysUpdate = true;
+            for (var f = 0; f < PlantFrames; f++)
+            {
+                var t = f * PlantDt;
+                var step = new Vector2(noise.GetNoise((t + offset) * 60f, 0f), noise.GetNoise(t * 60f, 500f))
+                    * PlantDt * 18f * Mathf.Sin((t + offset) * 1.75f);
+                var hit = Physics2D.Raycast(plant.transform.TransformPoint(tip), step.normalized, 2f, ground);
+                if (hit)
+                {
+                    step += step.magnitude * hit.normal;
+                }
+                tip += step;
+                if (tip.magnitude > ik.maxLength)
+                {
+                    tip = Vector2.ClampMagnitude(tip, ik.maxLength);
+                }
+                if (tip.y < 0f)
+                {
+                    tip.y = 0f;
+                }
+                ik.targetPos = tip;
+                if (Physics2D.OverlapPoint(plant.transform.TransformPoint(tip), ground))
+                {
+                    tip = Vector2.Lerp(tip, Vector2.up * 2f, PlantDt * 2f);
+                }
+                IkUpdate.Invoke(ik, null);
+            }
+            plant.tipPos = tip;
         }
 
         private static bool IsActive(WorldState ws, Transform t)

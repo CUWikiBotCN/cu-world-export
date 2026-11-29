@@ -12,7 +12,7 @@ namespace CuWorldExport
     {
         public const string Guid = "cu.worldexport";
         public const string Name = "CuWorldExport";
-        public const string Version = "0.1.8";
+        public const string Version = "0.1.9";
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;
@@ -45,7 +45,7 @@ namespace CuWorldExport
             ForceTileRandomize = Config.Bind("Export", "ForceTileRandomize", true,
                 "For chunks the game never showed, compute tile orientations with the game's own algorithm (written to the export only; the game is not changed).");
             ForceLegIk = Config.Bind("Export", "ForceLegIk", true,
-                "Run the game's leg IK for creatures in chunks that were never on screen, so their legs are not collapsed.");
+                "Run the game's leg IK for creatures and grabber plants in chunks that were never on screen, so their legs and tentacles are not collapsed.");
             IncludeSprites = Config.Bind("Export", "IncludeSprites", true,
                 "Write the pixels of every referenced sprite as PNG.");
             UseSpriteCache = Config.Bind("Export", "UseSpriteCache", true,
