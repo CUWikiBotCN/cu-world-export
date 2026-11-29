@@ -62,7 +62,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
 | `overlays/fungal_rain.png` | no | `WorldGeneration.fungalRainMap` |
 | `sprites.json` | yes | Sprite table |
 | `sprites/<sha1>.png` | no | Sprite pixels, named by SHA-1 of the PNG bytes |
-| `textures.json`, `textures/<sha1>.png` | from 0.1.4 | Whole textures drawn without a sprite (LineRenderer materials) |
+| `textures.json`, `textures/<sha1>.png` | from 0.1.4 | Whole textures: LineRenderer materials; from 0.2.0 also material texture properties and the textures in `world.json` `render` |
 | `skipped.json` | yes | Skipped items and caught errors |
 
 ### manifest.json
@@ -117,6 +117,22 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
 | `fluid_ids` | `FluidManager.WorldFluidToLiquidID` as an object, keyed by fluid value |
 | `liquid_registry` | From exporter 0.1.2: `Liquids.Registry`, liquid id → field dump of its `LiquidType` (includes `color`) |
 | `fields` | `{"WorldGeneration": {...}, "FluidManager": {...}}` generic field dumps (see objects) |
+| `render` | From exporter 0.2.0: rendering state, see below |
+
+#### render
+
+The state a renderer needs to reproduce the picture without the game's assets. Each part is `null` when it could not be read; the error is in `skipped.json`.
+
+| Key | Content |
+|---|---|
+| `falloff_lookup` | Texture key (`textures.json`) of the URP 2D renderer's light falloff lookup texture |
+| `post_processing` | `{"volume", "weight", "profile", "shared_profile", "components"}` of the global post-processing volume (`ProcessVolume`). `profile` is the profile in effect: the biome profile that the game assigns to `volume.profile`, or `sharedProfile` when the volume has no instance profile |
+| `view` | `settings`: game settings that change the picture (`pixelate`, `darkerbackground`, `bloom`, `fullscreen`, `filmgrain`, `brightness`, `reswidth`, `resheight`); `screen`: `[width, height]` in pixels; `pixel_perfect`: `{"enabled", "pixel_ratio", "assets_ppu"}` of the camera's PixelPerfectCamera, or `null` |
+| `screen_passes` | Full-screen pass materials on `PlayerCamera`: `mainScreenPass`, `blurPass`, `damagePass`, `bonusPass`. Each is `{"material", "shader", "floats": {"_Name": value}}` or `null`. `mainScreenPass` holds `_PosterizeSteps` and `_Brightness` |
+| `extra_sprites` | Sprite keys (`sprites.json`) of sprites the game creates at run time: `crystalring` (gravity crystal ring, prefab `Special/crystalring`) and `crystalringmessy` (`Sprites/crystalringmessy`) |
+
+`components` is keyed by the volume component type name, for example `Bloom`, `ColorAdjustments`, `Tonemapping`. Each is `{"active", "parameters": {"<field>": {"override", "value"}}}`. Values are numbers, booleans, colours and vectors as arrays, enum names as strings, and textures as `{"name", "key"}`. A parameter with `override: false` is not applied; the renderer uses the URP default instead.
+
 
 ### blocks.u16le.bin
 
@@ -206,7 +222,7 @@ The game draws liquids as particles, one per filled cell, only near the camera. 
 
 `shader_info` (exporter 0.1.1 and later) describes the first subshader: `light_modes` lists the `LightMode` tag of each pass, `light_keywords` lists shader keywords that contain `LIGHT`, and `lit_2d` is true when the shader has `USE_SHAPE_LIGHT_TYPE_*` keywords, that is, when URP 2D lights affect it.
 
-A Texture value is `{"name", "width", "height"}` or `null`.
+A Texture value is `{"name", "width", "height"}` or `null`. From exporter 0.2.0 it also has `key`, the texture key in `textures.json`, so shader textures such as liquid noise and WallHole ground can be read from the export.
 
 ### objects.jsonl
 
@@ -341,6 +357,8 @@ The mod patches generation methods with Harmony postfixes and logs each call:
 ### textures.json
 
 From exporter 0.1.4: `{"<key>": {"name", "size": [w, h], "wrap_mode", "filter_mode", "png": "textures/<sha1>.png" | null}}`. Keys are texture instance ids. The PNG holds the whole texture, top row = top of the texture.
+
+From exporter 0.2.0 each entry also has `wrap_u`, `wrap_v` (the wrap mode per axis), `srgb` (the texture is sampled with sRGB decoding) and `graphics_format`. The PNG keeps the stored values in both cases: an sRGB texture holds sRGB-encoded colours, and a linear texture (`srgb: false`, for example a noise or lookup texture) holds its raw values. Exporters before 0.2.0 encoded linear textures to sRGB.
 
 ### skipped.json
 

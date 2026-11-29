@@ -316,20 +316,27 @@ namespace CuWorldExport
 
     internal static class PixelReader
     {
-        // The project uses linear colour space. Blitting into an sRGB render
-        // texture and reading into a non-linear Texture2D keeps the stored sRGB values.
+        // The project uses linear colour space. Blitting an sRGB texture into an sRGB
+        // render texture and reading into an sRGB Texture2D keeps the stored values; a
+        // linear texture goes through linear ones instead, so it is not encoded.
         internal static Texture2D ReadableCopy(Texture texture)
         {
             if (texture is Texture2D t2 && t2.isReadable && t2.format == TextureFormat.RGBA32)
             {
                 return t2;
             }
-            return Render(texture, null, texture.width, texture.height);
+            return Render(texture, null, texture.width, texture.height, !IsSrgb(texture));
         }
 
-        internal static Texture2D Render(Texture source, Material material, int width, int height)
+        internal static bool IsSrgb(Texture texture)
         {
-            var rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            return UnityEngine.Experimental.Rendering.GraphicsFormatUtility.IsSRGBFormat(texture.graphicsFormat);
+        }
+
+        internal static Texture2D Render(Texture source, Material material, int width, int height, bool linear = false)
+        {
+            var rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32,
+                linear ? RenderTextureReadWrite.Linear : RenderTextureReadWrite.sRGB);
             var previous = RenderTexture.active;
             try
             {
@@ -344,7 +351,7 @@ namespace CuWorldExport
                     Graphics.Blit(source, rt);
                 }
                 RenderTexture.active = rt;
-                var copy = new Texture2D(width, height, TextureFormat.RGBA32, false, false);
+                var copy = new Texture2D(width, height, TextureFormat.RGBA32, false, linear);
                 copy.ReadPixels(new Rect(0, 0, width, height), 0, 0);
                 copy.Apply();
                 return copy;
@@ -469,7 +476,7 @@ namespace CuWorldExport
             {
                 try
                 {
-                    table[kv.Key] = Describe(kv.Value);
+                    table[kv.Key] = Describe(kv.Value, ctx);
                 }
                 catch (Exception e)
                 {
@@ -511,7 +518,7 @@ namespace CuWorldExport
             return info;
         }
 
-        private static JObject Describe(Material m)
+        private static JObject Describe(Material m, ExportContext ctx)
         {
             var shader = m.shader;
             var props = new JObject();
@@ -537,7 +544,11 @@ namespace CuWorldExport
                             break;
                         case ShaderPropertyType.Texture:
                             var t = m.GetTexture(name);
-                            value = t == null ? JValue.CreateNull() : new JObject { ["name"] = t.name, ["width"] = t.width, ["height"] = t.height };
+                            // From 0.2.0 every material texture is exported; key points into textures.json.
+                            value = t == null ? JValue.CreateNull() : new JObject
+                            {
+                                ["name"] = t.name, ["width"] = t.width, ["height"] = t.height, ["key"] = ctx.Textures.Ref(t),
+                            };
                             break;
                         default:
                             value = m.GetInt(name);
@@ -558,7 +569,8 @@ namespace CuWorldExport
         }
     }
 
-    // Whole textures that are drawn without a sprite, such as LineRenderer materials.
+    // Whole textures: LineRenderer materials, material texture properties (0.2.0) and
+    // the rendering textures in world.json "render".
     internal sealed class TextureTable
     {
         private readonly Dictionary<string, Texture> _textures = new Dictionary<string, Texture>();
@@ -585,7 +597,11 @@ namespace CuWorldExport
                     ["name"] = t.name,
                     ["size"] = Json.Arr(t.width, t.height),
                     ["wrap_mode"] = t.wrapMode.ToString(),
+                    ["wrap_u"] = t.wrapModeU.ToString(),
+                    ["wrap_v"] = t.wrapModeV.ToString(),
                     ["filter_mode"] = t.filterMode.ToString(),
+                    ["srgb"] = PixelReader.IsSrgb(t),
+                    ["graphics_format"] = t.graphicsFormat.ToString(),
                     ["png"] = null,
                 };
                 if (includePixels)

@@ -37,6 +37,7 @@ The exporter reads fields by reflection and does not call property getters or me
 - With `ForceTileRandomize`, it computes tile orientations for chunks that were never on screen with the game's own algorithm and writes them to the export only; the Tilemaps are not changed. `chunks.json` marks these chunks `computed`.
 - With `ForceLegIk`, it runs the game's leg IK for creatures in chunks that were never on screen, so their legs are spread instead of collapsed. For grabber plants it first repeats the plant's own tip walk for 15 simulated seconds, so their tentacles are not folded at the root. Only leg state and the plant tips change.
 - It calls the pure lookups `WorldGeneration.GetBlockInfo`, `WorldGeneration.GetBackgroundColor`, and `AverageColor`, `CurrentTotal` and `Capacity` of liquid containers.
+- For the `render` section of `world.json` it reads game settings with `Settings.Get`, a dictionary lookup, and loads the crystal ring prefab and sprite with `Resources.Load`, which only returns the assets.
 
 It does not simulate physics or open containers. Objects far from the camera keep their spawn positions; each object records whether its chunk was active.
 

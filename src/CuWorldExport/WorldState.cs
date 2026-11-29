@@ -510,6 +510,7 @@ namespace CuWorldExport
                 },
                 ["fluid_ids"] = fluidIds,
                 ["liquid_registry"] = LiquidRegistry(ctx),
+                ["render"] = RenderState.Describe(ctx),
             };
             if (dumpFields)
             {
