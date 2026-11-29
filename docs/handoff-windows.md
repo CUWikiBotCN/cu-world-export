@@ -142,6 +142,8 @@ mod 必须在生成该层**之前**就已加载，否则 `placements.jsonl` 为�
 - 从覆冰断崖切到下一层后，覆冰的屏幕滤镜可能残留；拍对照前读全屏滤镜参数，确认是中性值。
 - 游戏界面显示的层号是 `biomeDepth + 1`；导出包文件名按 `biomeDepth`。
 - 不要改写没有写进任务说明的游戏状态（例如地震计时器）；确需改动时先问用户，并在报告里写明原值、新值和时间。
+- 截图用 `WaitForEndOfFrame` 回调里的 `ScreenCapture.CaptureScreenshotAsTexture()` 同步取帧，再编码保存。`CaptureScreenshot()` 会排队，即使写在 `RequestExport()` 之前，也可能拍到之后几帧（例如导出提示）。
+- CuProf 的 HUD 在新游戏进程里默认打开。拍摄前读 `CuProf.UI.Hud._visible`，为 `True` 时请用户按 F3 关掉；不要改 CuProf 配置。
 - 游戏启动时才重写 `LogOutput.log`。判断启动完成前，先确认文件的修改时间晚于本次启动，否则读到的是上一轮的旧日志。
 - 找液体等目标位置时，先排除离抓取草、荆背兽 60 格以内的候选。每次拍摄前重新枚举场景对象，不要跨帧持有对象列表（对象可能已被销毁）。
 - `PixelPerfectCamera` 在 URP 14 中不在 `UnityEngine.Rendering.Universal` 命名空间里，按类型名在相机组件中查找更稳妥。
