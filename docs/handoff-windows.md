@@ -138,6 +138,7 @@ mod 必须在生成该层**之前**就已加载，否则 `placements.jsonl` 为�
 
 - 切层时可以先关闭 noclip，让角色落在新层的出生点；世界生成完成后（`WorldGeneration.world.generatingWorld` 从 true 变为 false，并读回角色位置）**立即**打开 noclip，必要时用 `heal`。生成完成后迟迟不开 noclip，角色可能被出生点附近激活的抓取草抓住。保持 noclip 切层时，角色不会被移到新层出生点。
 - 游戏沿 x = 0 自上而下找落点；找不到时角色可能留在 (0, 0)，不能只凭坐标判断生成未完成。
+- **蓝心（第 9 → 10 层）**：正常流程里，角色在第 9 层站在蓝心 10 格以内（`body.standing` 为真）时触发过场（`BlueHeart.Cutscene`）：约 5 秒后蓝心被销毁，`body.EmbedCargo()` 把它嵌入角色，之后角色带有专门的贴图效果。蓝心在 `DOSPAWN` 下，重新生成地层时不会被清除；跳过这一步直接 `skiplayer` 到第 10 层及以后，导出里会多出一颗正常流程看不到的蓝心。这由导出方处理，渲染器按导出原样画。做法：先导出第 9 层（此时蓝心应在）；再开 noclip，把 `noClipPos` 设到 `BlueHeart.main.transform.position` 附近的空地上方（10 格以内，远离抓取草），关 noclip 让角色落地站稳（noclip 下可能不触发）；等过场和随后的致盲结束、`BlueHeart.main == null`，再 `heal`，重新开 noclip，然后切层。备选：导出后面的地层前，用 HotRepl 执行 `Object.Destroy(BlueHeart.main.gameObject)`，但角色没有嵌入后的外观。**无尽模式**（跑局设置 `endless` 为真）下，过场会把世界重置回第 0 层；先确认不是无尽模式。
 - 从覆冰断崖切到下一层后，覆冰的屏幕滤镜可能残留；拍对照前读全屏滤镜参数，确认是中性值。
 - 游戏界面显示的层号是 `biomeDepth + 1`；导出包文件名按 `biomeDepth`。
 - 不要改写没有写进任务说明的游戏状态（例如地震计时器）；确需改动时先问用户，并在报告里写明原值、新值和时间。
