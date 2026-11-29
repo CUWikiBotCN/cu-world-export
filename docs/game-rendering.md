@@ -59,6 +59,11 @@ Exports keep liquids where the game stopped simulating them; liquid near the cam
 - Bloom (game setting `bloom`, on by default): profiles use threshold 0.975, intensity 8, scatter 0.7, clamp 1.2 (one profile has intensity 12, another threshold 1.2). It runs at window resolution with at most 6 mips, so its radius in world units shrinks on larger screens.
 - Film grain (game setting `filmgrain`) and lens dirt are screen effects.
 
+## Overlays and special lights
+
+- Fog (`FogShader`), rain (`RainShader`) and the blue heart's pulse ring (`BlueHeartPulseShader`, a 1000-unit square under `DOSPAWN` on layers 9 and 10 whose alpha is a ring around a moving radius) are sprite renderers that cover the whole layer and follow the view or time. Drawn as plain sprites they hide everything (layer 5 has fog at alpha 0.88); a map should skip them.
+- Layer 9 lights the terrain with `WWMRLight`, a sprite light (cookie `wwmrLightmap`, 700 × 700 px at 2 px per unit, intensity 1.25) that `WWMRLight.Update` moves to 0.74 times the camera position. It has no fixed place on the map. The layer 9 profile also enables chromatic aberration and vignette.
+
 ## Full-screen passes
 
 `Renderer2D` has four `FullScreenPassRendererFeature`s after post-processing (injection point 600): `BonusScreenPass` (blur, hunger, droplets), `DamagePass` (blood loss, eye damage, radiation), `EffectsPass` (shader `ScreenPass`) and `AberPass` (aberration, distortion). `PlayerCamera.HandleScreenShaders` sets their parameters every frame from the character's state; for a healthy, rested character outside fog they are mostly neutral.
