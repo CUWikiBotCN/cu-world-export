@@ -118,6 +118,12 @@ mod 必须在生成该层**之前**就已加载，否则 `placements.jsonl` 为�
 - 不开 `fullbright`（只用于人工辨认颜色，不能作为光照对照）；关掉控制台（`ConsoleScript.instance.active = false`）和性能插件的 HUD；角色停下后等 3 秒再拍。第 0 层开局约 7.5 秒内画面会渐亮，至少等 10 秒。
 - 截图和导出必须来自同一次生成的地层。
 
+### 像素化
+
+游戏默认开着 `pixelate`（像素化），此时画面按每单位 8 像素渲染再整数倍放大，和地图的分辨率一致。对照轮开始前确认它是开的；若玩家把它关了，由交接代理在游戏设置里手动打开（改动和原值写进报告），结束后保持打开，玩家需要时再自己关。
+
+### 每轮记录画面设置与状态
+
 ### 每轮记录画面设置与状态
 
 截图前用只读的 HotRepl 命令记录：游戏设置（`pixelate`、`darkerbackground`、`bloom`、`fullscreen`、`filmgrain`、`brightness`、分辨率）、`PixelPerfectCamera` 的状态和放大倍数、角色类型、雾、全屏滤镜材质的参数（`PlayerCamera.main.mainScreenPass`、`blurPass`、`damagePass`、`bonusPass`）、渲染器特性是否启用、后处理 Volume 的组件。完整命令见交换目录里该轮的任务说明。
