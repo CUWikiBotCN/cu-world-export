@@ -17,6 +17,8 @@
 
 ## 第 0 步：移除联机 mod 并备份
 
+从 0.3.0 起不再需要这一步，见下文“其他 mod”。
+
 1. 关闭游戏。
 2. 新建 `<GAME>\_backup_multiplayer_2026-11-28\`，按原相对路径移入以下内容：
 
@@ -150,3 +152,17 @@ mod 必须在生成该层**之前**就已加载，否则 `placements.jsonl` 为�
 - 全屏滤镜材质和渲染器特性的对应：`mainScreenPass` → `EffectsPass`，`blurPass` → `BonusScreenPass`，`damagePass` → `DamagePass`，`bonusPass` → `AberPass`。
 - 一组对照图要在一次 HotRepl 调用里、相邻几帧内拍完（第八轮第 0 层三张相隔 0.66 秒）；分多次调用可能超时，组内间隔也会变长。导出完成的提示会出现在画面上，等它消失后再拍。
 - 截图时角色若已离开导出时的位置，角色自己的灯也跟着移动，报告里要写明截图时角色的位置。
+
+## 其他 mod（0.3.0 起，2026-11-30 追加）
+
+0.3.0 起导出前不再需要移走其他 mod。下面是第十二轮实测的结论。
+
+- 支持三种环境：原版；只装 CUCoreLib（可能还有基于它的内容 mod，例如 Custom Structures）；CUCoreLib 加 Casualties Together。只装 Together 不装 CUCoreLib 的情况不支持，因为 Together 硬依赖 CUCoreLib。
+- Together 启用时不能进入单人游戏。要单人导出，请用户在 Together 的菜单里停用它（MP Mod Menu > Settings > General > Deactivate Multiplayer Mod）。停用后游戏会自行退出，需要重新启动。停用状态保存在 PlayerPrefs 里，之后一直有效，直到用户在主菜单的启用按钮里重新打开；交还前要在报告里提醒用户。
+- 判断 Together 是否停用：读 `BepInEx.Bootstrap.Chainloader.PluginInfos["CasualtiesMP"].Instance != null`，停用后为 false。导出包 `manifest.json` 的 `plugins` 里对应项的 `active` 也是 false。
+- `Multiplayer Mod Self-Destruct activated.` 是 Info 级别的日志，只出现在 `Player.log`，`LogOutput.log` 里没有。
+- CUCoreLib 和 Together 的更新器启动时会联网查询版本；不要点任何更新按钮。
+- Custom Structures 的结构文件夹是 `<GAME>\BepInEx\plugins\Structures\`，或旧版路径 `<GAME>\BepInEx\plugins\CustomStructures\Structures\`。把发布包解压到 `plugins\CustomStructures\` 正好落在旧版路径上。
+- CUCoreLib 1.1 和 Custom Structures 1.4.0 在游戏 1.0.2 上会产生 `AccessTools.Method: Could not find method ... Wearable ... CreateSprites` 和 `... PreRunScript ... OpenBindsFile` 两条 HarmonyX 警告。原因是这两个 mod 要找的方法签名和这个版本的游戏不一致，与 CuWorldExport 无关。
+- CuWorldExport 自己可能输出的兼容警告：`CUCoreLib lookups not found`、`StructureRegistry.PlaceStructure(Vector2, definition) not found`、`Custom Structures members not found`。出现时说明对应 mod 的接口变了，导出仍会继续，只是缺少相应数据，`mods.json` 的 `lookups_missing` 会列出缺了什么。
+- 游戏窗口最小化后主线程会暂停，HotRepl 的 eval 不再执行。经用户同意，可以用 HotRepl 设置 `UnityEngine.Application.runInBackground = true`。这个改动只在本次进程内有效，不写配置；报告里要写明原值。
