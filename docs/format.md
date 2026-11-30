@@ -153,7 +153,8 @@ The state a renderer needs to reproduce the picture without the game's assets. E
 - `players` are ordered by Together's network id. `index` starts at 1 and stays the same within one export. `object` is the root object of the player's character in `objects.jsonl`, `body` the object with the `Body` component; both are `null` for a player without a body, for example a spectator.
 - `name` is the player name as Together shows it. With the exporter setting `AnonymizePlayers` it is `Player <index>`, and `anonymized` is true; the exporter then also replaces the names in object names, paths, TextMeshPro texts and `skipped.json` (see objects).
 - Player names are personal data, and screenshots of renders get shared. A consumer that shows player names, for example nametags or a player list, should offer to show `Player <index>` instead.
-- `chunk_sleep_objects` counts objects that Together switched off to save time (see `inactive_by` in objects). `net_synced_objects` counts objects that Together synchronises over the network (see `net_synced`).
+- `chunk_sleep_objects` counts objects that Together switched off to save time (see `inactive_by` in objects).
+- Not exported: the random state Together sends to clients before a layer generates, and Together's game rules. The random state does not reproduce a layer (in tests, client and host got the same state and still placed structures differently), and the game has no seed to enter it into. The rules only change play (chat, PvP, revival, nametags and similar), not the layer. Either can be added when a consumer needs it. `net_synced_objects` counts objects that Together synchronises over the network (see `net_synced`).
 
 ### blocks.u16le.bin
 
