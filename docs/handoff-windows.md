@@ -155,7 +155,7 @@ mod 必须在生成该层**之前**就已加载，否则 `placements.jsonl` 为�
 
 ## 其他 mod（0.3.0 起，2026-11-30 追加）
 
-0.3.0 起导出前不再需要移走其他 mod。下面是第十二轮实测的结论。
+0.3.0 起导出前不再需要移走其他 mod。下面是第十二轮实测的结论。在一台机器上开主机和客户端测试联机导出，见 [multiplayer-testing.md](multiplayer-testing.md)。
 
 - 支持三种环境：原版；只装 CUCoreLib（可能还有基于它的内容 mod，例如 Custom Structures）；CUCoreLib 加 Casualties Together。只装 Together 不装 CUCoreLib 的情况不支持，因为 Together 硬依赖 CUCoreLib。
 - Together 启用时不能进入单人游戏。要单人导出，请用户在 Together 的菜单里停用它（MP Mod Menu > Settings > General > Deactivate Multiplayer Mod）。停用后游戏会自行退出，需要重新启动。停用状态保存在 PlayerPrefs 里，之后一直有效，直到用户在主菜单的启用按钮里重新打开；交还前要在报告里提醒用户。

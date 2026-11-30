@@ -1,0 +1,79 @@
+# 在一台 Windows 机器上测试联机导出
+
+创建日期：2026-11-30。
+
+本文写给在 Windows 侧跑实机测试的代理和维护者：怎样在同一台机器上开一个 Casualties Together 主机和若干客户端，怎样分别控制它们，以及已知的坑。`<GAME>` 是游戏目录，`<WORK>` 是测试用的工作目录，由维护者指定。
+
+适用版本：Casualties Together 5.5.5，CUCoreLib 1.1，BepInEx 5，HotRepl。
+
+## 原理
+
+- 同一个游戏目录可以同时启动多个进程，不需要复制游戏。
+- Together 默认用 LiteNetLib 直连，主机监听 UDP 7790，客户端默认连 `127.0.0.1:7790`。一台机器上只能开一个主机。
+- HotRepl 插件从进程的环境变量 `HOTREPL_PORT` 读端口，所以每个进程要用不同的端口启动；还要给每个进程设置各自的 `HOTREPL_ARTIFACT_DIR`。约定主机用 18590，第 k 个客户端用 18590 + k。
+- HotRepl 客户端用 `--url ws://127.0.0.1:<port>`（或环境变量 `HOTREPL_URL`）选择连接哪个实例。
+
+## 启动
+
+Together 有一组公开的启动参数（见它的 `FOR-NERDS.txt`），比通过反射调用它的内部方法更不容易因版本变化失效：
+
+| 参数 | 作用 |
+|---|---|
+| `--mp-starthost` | 进入主菜单后以主机身份开启网络 |
+| `--mp-startclient` | 进入主菜单后以客户端身份连接 |
+| `--mp-ip-port 127.0.0.1:7790` | 地址和端口 |
+| `--mp-setname <名字>` | 玩家名 |
+| `--mp-nosteam` | 不接入 Steam，只能直连 |
+| `--mp-disable` | 本次启动强制停用 Together |
+
+用这些参数开启网络时，Together 会把 `Application.runInBackground` 设为 true，窗口最小化后游戏不会暂停。
+
+Unity 参数：`-screen-fullscreen 0 -screen-width 960 -screen-height 540` 让窗口小一些，方便同时看几个；客户端加 `-logFile <路径>`，避免和主机写同一个 `Player.log`。
+
+示例（主机，然后客户端 1）：
+
+```bat
+set HOTREPL_PORT=18590
+set HOTREPL_ARTIFACT_DIR=<WORK>\hotrepl\host
+start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 960 -screen-height 540 --mp-ip-port 127.0.0.1:7790 --mp-setname Host --mp-starthost
+
+set HOTREPL_PORT=18591
+set HOTREPL_ARTIFACT_DIR=<WORK>\hotrepl\client1
+start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -screen-height 360 -logFile "%USERPROFILE%\AppData\LocalLow\Orsoniks\CasualtiesUnknown\Player-client1.log" --mp-ip-port 127.0.0.1:7790 --mp-setname Client1 --mp-startclient
+```
+
+顺序：先启动主机并开始一局，主机进入世界后再启动客户端（中途加入）。
+
+## 开局和选角
+
+完整版游戏开局前有选角等待（`Together.CharacterSelectWait`）。没有公开接口，下面的反射调用在 5.5.4 和 5.5.5 上可用，换版本后要先核对：
+
+- 主机开新局并标记就绪：`CharacterSelectWait.HostBeginNewRun(false)`，然后 `CharacterSelectWait.SetLocalReady(true)`。
+- 客户端加入后标记就绪：`CharacterSelectWait.SetLocalReady(true)`。
+- 状态：`CharacterSelectWait.Waiting`、`Together.Net.IsRunning`、`IsClient`、`IsHost`、`Together.ScavPlayer.ClientIdToPlayerDict.Count`。
+
+这些类型在程序集 `CasualtiesMP` 里，方法是静态的，有的是非公开的。
+
+## Together 的停用开关
+
+- 玩家在 Together 菜单里点“停用”后，PlayerPrefs 里的 `CasualtiesMP_FORCE_DISABLE_MP_MOD` 变为 1，之后每次启动 Together 都会在打补丁前销毁自己。没有能撤销它的启动参数。
+- 恢复：请用户点主菜单上红色的联机按钮；或者经用户同意，用 HotRepl 执行 `UnityEngine.PlayerPrefs.SetInt("CasualtiesMP_FORCE_DISABLE_MP_MOD", 0); UnityEngine.PlayerPrefs.Save();`，再重启游戏。
+- 判断：`BepInEx.Bootstrap.Chainloader.PluginInfos["CasualtiesMP"].Instance != null` 为 true 表示启用。
+
+## 共享的状态和已知的坑
+
+- 所有实例共用同一份 PlayerPrefs、存档目录（`LocalLow\Orsoniks\CasualtiesUnknown`）和 BepInEx 配置。一个实例改了设置，另一个下次启动也会读到。测试前备份存档。
+- BepInEx 的 `LogOutput.log` 在游戏目录里，所有实例共用一个文件。按实例区分日志时看各自的 Unity 日志（主机 `Player.log`，客户端 `-logFile` 指定的文件）。
+- 首次以主机身份开启网络时，Windows 防火墙可能弹窗。请用户处理；只在本机测试时，回环连接一般不受防火墙限制。
+- Together 在游戏目录里缺少 `steam_appid.txt` 时会自己写一个。
+- 几个实例共用一颗 CPU，帧率比单开低，只能比较相对变化。
+- CuWorldExport 的输出目录和精灵缓存也是共用的。不要让两个实例同时导出；一个导出完成后再让下一个开始。
+- 导出时主线程会停几秒。Together 的 LiteNetLib 在自己的线程上处理心跳，超时 10 秒，连接不应断开，但客户端画面会停住。
+
+## 联机导出要检查什么
+
+- `world.json` 的 `multiplayer`：`role`、玩家数量和编号、每个玩家的 `object` 能在 `objects.jsonl` 里找到。
+- 远端玩家的根对象 `category` 为 `player`，带 `player` 字段。
+- `chunk_sleep_objects` 大于 0，`objects.jsonl` 里对应数量的对象带 `inactive_by: casualties_together:chunk_sleep`，且 `active_self` 为 false。
+- `AnonymizePlayers` 开启时，`objects.jsonl`、`world.json`、`skipped.json` 里搜不到玩家名。
+- 客户端导出目前不受支持，结果只作参考：客户端只同步玩家附近的地形和液体，远处是它自己本地生成的结果。
