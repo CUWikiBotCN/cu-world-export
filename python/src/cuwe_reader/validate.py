@@ -43,7 +43,7 @@ GRIDS = {"blocks.u16le.bin": 2, "fluid.u8.bin": 1, "tile_xform.u8.bin": 1}
 # JSON files whose count is the length of one top-level list.
 COUNT_MAIN_LIST = {"chunks.json": "chunks", "palette.json": "tiles", "liquids.json": "liquids"}
 # JSON files whose count is the number of top-level keys.
-COUNT_KEYED_TABLE = frozenset({"sprites.json", "materials.json"})
+COUNT_KEYED_TABLE = frozenset({"sprites.json", "materials.json", "mods.json"})
 
 SUMMARY_KEYS = (
     "layer",

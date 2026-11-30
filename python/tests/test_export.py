@@ -38,6 +38,14 @@ def test_open_both_forms(kind, export_zip, export_dir):
         assert json.loads(export.read_bytes("world.json"))["layer"]["index"] == 2
 
 
+def test_mods(tmp_path, synthetic):
+    with open_export(synthetic.write(tmp_path / "with.cuwe.zip")) as export:
+        assert export.mods["cucorelib"]["structures"] == ["examplehut"]
+    del synthetic.files["mods.json"]
+    with open_export(synthetic.write(tmp_path / "without.cuwe.zip")) as export:
+        assert export.mods == {}
+
+
 def test_zip_and_dir_agree(export_zip, export_dir):
     with open_export(export_zip) as z, open_export(export_dir) as d:
         np.testing.assert_array_equal(z.blocks, d.blocks)

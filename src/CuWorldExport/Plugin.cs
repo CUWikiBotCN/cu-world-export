@@ -8,11 +8,13 @@ using UnityEngine;
 namespace CuWorldExport
 {
     [BepInPlugin(Guid, Name, Version)]
+    // Soft: only makes CUCoreLib load first, so Compat can see it. It is not required.
+    [BepInDependency(Compat.CuCoreLibCompat.Guid, BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "cu.worldexport";
         public const string Name = "CuWorldExport";
-        public const string Version = "0.2.0";
+        public const string Version = "0.3.0";
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;

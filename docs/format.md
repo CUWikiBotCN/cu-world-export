@@ -54,6 +54,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
 | `palette.json` | yes | Block palette and tile assets |
 | `liquids.json` | yes | Liquid render information |
 | `liquids/<n>.png` | no | Liquid colour swatches |
+| `mods.json` | from 0.3.0 | Content registered by mods such as CUCoreLib and Custom Structures |
 | `materials.json` | yes | Material table |
 | `objects.jsonl` | yes | All GameObjects of the active scene |
 | `tilemaps.jsonl` | yes | Tilemaps other than the world chunks (may be empty) |
@@ -73,7 +74,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
   "schema_version": 1,
   "exporter": {"name": "CuWorldExport", "version": "0.1.0"},
   "game": {"product": "...", "version": "...", "unity": "2022.3.62f3"},
-  "plugins": [{"guid": "...", "name": "...", "version": "..."}],
+  "plugins": [{"guid": "...", "name": "...", "version": "...", "active": true}],
   "config": {"force_tile_randomize": true, "include_sprites": true, "...": "..."},
   "created_utc": "2026-11-28T12:00:00Z",
   "duration_ms": 1234,
@@ -93,9 +94,10 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
   | `*.jsonl` | non-empty lines |
   | JSON file whose top level is an array | its length |
   | `chunks.json`, `palette.json`, `liquids.json` | length of `chunks`, `tiles`, `liquids` |
-  | `sprites.json`, `materials.json` | number of keys |
+  | `sprites.json`, `materials.json`, `mods.json` | number of keys |
   | other files | no `count` |
-- `placements_complete` is true only when the mod was loaded before the current layer started to generate.
+- `plugins` lists every plugin BepInEx found. `active` (from 0.3.0) is false when the plugin object no longer exists; Casualties Together destroys itself when the player switches it off in its menu.
+- `placements_complete` is true only when the mod was loaded before the current layer started to generate and every placement hook was installed.
 - `warnings` holds non-fatal problems, for example tilemap mismatches.
 - `stats` (exporter 0.1.6) counts sprite work: sprites in the table, cache hits, textures read from the GPU, async readbacks that succeeded, failed or did not finish, fallbacks to ReadPixels with their time, and frames spent waiting. With `UseSpriteCache`, sprite PNGs are kept in `<OutputDir>/.sprite-cache/<game version>-<plugin set hash>/` and reused by later exports; the cache never changes what an export contains.
 
@@ -197,6 +199,7 @@ A chunk whose `randomize` is `none` still has identity matrices. See `chunks.jso
 
 - `tiles[i]` describes block id `i`. `asset` is a key into `tile_assets`.
 - `block_info` is the result of `WorldGeneration.GetBlockInfo(i)`, a pure lookup.
+- `mod` (from 0.3.0) is present on tiles that a mod library registered, for example `{"source": "cucorelib", "id": "mytile", "owner": "<plugin guid>"}`. CUCoreLib assigns block ids when the game starts, so the same id can mean a different tile in another export; `id` stays the same.
 - `tile_assets` holds every tile asset found in the world palette and in `tilemaps.jsonl`.
 - `tile_colors_unused` is `WorldGeneration.tileColors`. The game never reads it. Do not use it as a render colour.
 
@@ -214,7 +217,46 @@ A chunk whose `randomize` is `none` still has identity matrices. See `chunks.jso
 }
 ```
 
+`mod` (from 0.3.0) is present on liquids that a mod library registered, for example `{"source": "cucorelib", "id": "mylake"}`. CUCoreLib draws these liquids itself, so their colour in game is `display_color` in `mods.json`, not the swatch.
+
 The game draws liquids as particles, one per filled cell, only near the camera. Each particle is a `cell_size` square centred on the block centre. Cell `(x, y)` is a surface cell when `fluid[x, y+1] == 0 && (fluid[x+1, y] == 0 || fluid[x-1, y] == 0)`; only the fluid grid matters, not blocks. Cells outside the grid count as 0 (the game never draws the outermost cells). A surface cell is `surface_height` tall and its centre moves by `surface_offset_y`. With this rule the inner top cells of a flat pool stay full height; only top cells next to an empty side are halved. `FluidManager.liquidColors` is not a render colour; its alpha is about 0. The swatch is the particle material rendered into a 32×32 texture. Treat it as best effort and compare it with `materials.json`.
+
+### mods.json
+
+Content that mods registered, keyed by mod. The file is an empty object when no supported mod is loaded.
+
+```json
+{"cucorelib": {
+  "version": "1.2",
+  "tiles": [{"index": 43, "id": "mytile", "owner": "<plugin guid>"}],
+  "liquid_tiles": [{"fluid_value": 8, "id": "mylake", "display_color": [...], "display_name": "...",
+                    "display_description": "...", "visual_sprite": "<sprite key>", "visual_material": "<material key>",
+                    "info": {...}}],
+  "buildings": [{"id": "mycrate", "owner": "<plugin guid>"}],
+  "structures": ["myhut"],
+  "lookups_missing": []
+}}
+```
+
+- The exporter reads CUCoreLib through its public registry lookups by reflection. A lookup that the installed version lacks is named in `lookups_missing`, and the data it provides is left out as an empty list or `null` values. A section that failed while reading is `null`, and the error is in `skipped.json`.
+- `owner` is the GUID of the plugin that registered the entry, or `null` when CUCoreLib does not know it.
+- `info` is a field dump of CUCoreLib's `CustomLiquidTileInfo`.
+
+[Custom Structures](https://github.com/jimmyking9999999/CU-Custom-Structures) (`com.Jimmyking.morestructures`):
+
+```json
+{"custom_structures": {
+  "version": "1.4.0",
+  "structures": [{"id": "BrickFactory", "width": 40, "height": 22, "spawn_counts": [0, 1, 1, ...]}],
+  "world_layer": {"title": "...", "source_file": "MyLayer.ms2.json"},
+  "lookups_missing": []
+}}
+```
+
+- `structures` lists every loaded structure definition. `width` and `height` are in blocks, `null` when the structure has no compiled shape. `spawn_counts[i]` is the number of placements on layer `i` as the structure file defines it; the player's Custom Structures settings can change the actual number.
+- `world_layer` is set when a Custom Structures world project replaced the terrain of this layer, otherwise `null`. Such a layer has no vanilla structures or liquids.
+- Where each structure was placed is in `placements.jsonl`.
+- The exporter reads the static fields `StructureLocations`, `StructureDefinitions` and `WorldLayerSelectionCache` of `Custom_Structures.WorldGenerationPatcher` by reflection. A missing field is named in `lookups_missing`.
 
 ### materials.json
 
@@ -330,8 +372,12 @@ The mod patches generation methods with Harmony postfixes and logs each call:
 | `GenerateObjectAtPos`, `GenerateObjectAtPosFast` | `block` | Block that receives tilemap cell (0, 0) |
 | `GenerateEntityAtPos` | `world` | World position given to the method (the method subtracts 0.5 before placing children); `prefab` is the name of the prefab GameObject |
 | `GenerateTree`, `GenerateBigMushroom` | `block` | Root block |
+| `cucorelib:StructureRegistry.PlaceStructure` | `world` | Centre of a CUCoreLib structure; `prefab` is the structure id, `args` holds `width` and `height` in blocks |
+| `custom_structures:StructureLocations` | `world` | Centre of a Custom Structures structure; `prefab` is the structure id, `args` holds `width` and `height` in blocks |
 
-`tilemap.cell_bounds` has the same shape as in `tilemaps.jsonl`. The log restarts when the game starts to generate a new world. If the mod was loaded later, the file is empty and `placements_complete` is false.
+Entries of `custom_structures:StructureLocations` are not logged by a hook. They are copied from the list that Custom Structures keeps for the current layer when the export runs, so they are present even when `placements_complete` is false, and their `during_generation` is `null`. They follow the logged entries.
+
+`tilemap.cell_bounds` has the same shape as in `tilemaps.jsonl`. The log restarts when the game starts to generate a new world. If the mod was loaded later, the file is empty and `placements_complete` is false. Treat placements as optional data.
 
 ### overlays
 
@@ -344,7 +390,8 @@ The mod patches generation methods with Harmony postfixes and logs each call:
 {"<key>": {"name": "...", "texture": "...", "texture_size": [w, h],
            "rect": [x, y, w, h], "texture_rect": [x, y, w, h], "texture_rect_offset": [x, y],
            "pivot": [px, py], "pixels_per_unit": 8.0, "border": [l, b, r, t],
-           "packed": false, "png_rect": [x, y, w, h], "png": "sprites/<sha1>.png"}}
+           "packed": false, "png_rect": [x, y, w, h], "png": "sprites/<sha1>.png",
+           "texture_runtime": false}}
 ```
 
 - `rect` and `pivot` are in pixels; `pivot` is measured from the bottom-left of `rect`. All rects are `[x, y, w, h]` with y measured upwards from the bottom of the texture.
@@ -353,6 +400,7 @@ The mod patches generation methods with Harmony postfixes and logs each call:
 - Packed atlas sprites have `packed: true`. When `texture_rect` cannot be read, `uv_rect` is the bounding box of the sprite UVs in the atlas, and `png_rect` is taken from it. The 1.0.2 game uses no sprite atlases.
 - An entry that failed is `{"png": null, "$error": "..."}`.
 - Several keys can share one PNG.
+- `texture_runtime` (from 0.3.0) is true when the texture was created while the game ran, for example by a mod or a multiplayer skin, instead of loaded from the game files. Such textures never go through the sprite cache.
 
 ### textures.json
 

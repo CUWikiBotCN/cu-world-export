@@ -10,8 +10,15 @@ A BepInEx 5 plugin for **Casualties Unknown** that exports the whole current lay
 
 1. Install BepInEx 5 (x64, Mono) for the game.
 2. Download `CuWorldExport-<version>.zip` from [Releases](https://github.com/Werewolf-Wu/cu-world-export/releases) and extract it into the game folder, so that `CuWorldExport.dll` ends up in `BepInEx/plugins/CuWorldExport/`. Or build it yourself (see [Build](#build)).
-3. Start a **new** run or change layers after the plugin is loaded. Structure placements are only recorded while a layer generates.
-4. When the layer has finished generating, press **F9**. The file appears in `<game folder>/CUWorldExport/`.
+3. Play as usual. Whenever a layer has finished generating, press **F9**. The file appears in `<game folder>/CUWorldExport/`.
+
+Structure placements (`placements.jsonl`) are only recorded while a layer generates, so the plugin must be loaded before the layer starts. The game saves only between layers, so a run continued from a save also generates its layer. All other data does not depend on this.
+
+## Mods
+
+CuWorldExport needs no other mod. When [CUCoreLib](https://github.com/jimmyking9999999/CUCoreLib) is installed, `mods.json` lists the tiles, liquid tiles, buildings and structures that CUCoreLib mods registered, with their stable ids and owning plugin, and `placements.jsonl` also lists CUCoreLib structures. When [Custom Structures](https://github.com/jimmyking9999999/CU-Custom-Structures) is installed, `mods.json` lists its structure definitions and the world project that replaced the layer, if any, and `placements.jsonl` lists where its structures were placed. CuWorldExport reads both mods by reflection: if an update changes one of the members it reads, that part is left out and the export names it, and the rest of the export still works.
+
+[Casualties Together](https://github.com/creaturefeaturelarry/casualties-together) blocks single player while it is active. Switched off in its menu, it does not affect exports. Exports during a multiplayer session are not supported yet.
 
 Settings are in `BepInEx/config/cu.worldexport.cfg`:
 
@@ -37,6 +44,7 @@ The exporter reads fields by reflection and does not call property getters or me
 - With `ForceTileRandomize`, it computes tile orientations for chunks that were never on screen with the game's own algorithm and writes them to the export only; the Tilemaps are not changed. `chunks.json` marks these chunks `computed`.
 - With `ForceLegIk`, it runs the game's leg IK for creatures in chunks that were never on screen, so their legs are spread instead of collapsed. For grabber plants it first repeats the plant's own tip walk for 15 simulated seconds, so their tentacles are not folded at the root. Only leg state and the plant tips change.
 - It calls the pure lookups `WorldGeneration.GetBlockInfo`, `WorldGeneration.GetBackgroundColor`, and `AverageColor`, `CurrentTotal` and `Capacity` of liquid containers.
+- With CUCoreLib installed, it calls CUCoreLib's registry lookups (`TryGetDefinition`, `TryGetOwnerModGuid`, `TryGetTileId`, `TryGetDisplayColor`, `TryGetDisplayName`, `TryGet`, `GetRegisteredIds`, `GetRegisteredIndices`), which only read dictionaries. From Custom Structures it only reads fields.
 - For the `render` section of `world.json` it reads game settings with `Settings.Get`, a dictionary lookup, and loads the crystal ring prefab and sprite with `Resources.Load`, which only returns the assets.
 
 It does not simulate physics or open containers. Objects far from the camera keep their spawn positions; each object records whether its chunk was active.

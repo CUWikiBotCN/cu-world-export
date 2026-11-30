@@ -17,22 +17,27 @@ namespace CuWorldExport
 
         internal static bool PatchFailed;
 
+        internal static readonly List<string> ModHooksMissing = new List<string>();
+
         internal static void Add(WorldGeneration world, string method, string space, JArray pos, JObject tilemap, string prefab, JObject args)
         {
-            var entry = new JObject
-            {
-                ["seq"] = Entries.Count,
-                ["method"] = method,
-                ["space"] = space,
-                ["pos"] = pos,
-                ["tilemap"] = tilemap,
-                ["prefab"] = prefab,
-                ["args"] = args ?? new JObject(),
-                ["during_generation"] = world != null && world.generatingWorld,
-                ["biome_depth"] = world != null ? world.biomeDepth : -1,
-            };
-            Entries.Add(entry);
+            Entries.Add(Entry(Entries.Count, method, space, pos, tilemap, prefab, args,
+                world != null && world.generatingWorld, world));
         }
+
+        internal static JObject Entry(int seq, string method, string space, JArray pos, JObject tilemap, string prefab, JObject args,
+            bool? duringGeneration, WorldGeneration world) => new JObject
+        {
+            ["seq"] = seq,
+            ["method"] = method,
+            ["space"] = space,
+            ["pos"] = pos,
+            ["tilemap"] = tilemap,
+            ["prefab"] = prefab,
+            ["args"] = args ?? new JObject(),
+            ["during_generation"] = duringGeneration,
+            ["biome_depth"] = world != null ? world.biomeDepth : -1,
+        };
 
         internal static JObject DescribeTilemap(Tilemap tilemap)
         {

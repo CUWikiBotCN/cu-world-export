@@ -217,6 +217,16 @@ namespace CuWorldExport
 
             var palette = ws.PaletteJson(ctx);
             var liquids = ws.LiquidsJson(ctx, sink);
+            var mods = new JObject();
+            if (Compat.CuCoreLibCompat.Mod != null)
+            {
+                mods[Compat.CuCoreLibCompat.Source] = Compat.CuCoreLibCompat.CaptureAndTagModEntries(palette, liquids, ctx);
+            }
+            if (Compat.CustomStructuresCompat.Mod != null)
+            {
+                mods[Compat.CustomStructuresCompat.Source] = Compat.CustomStructuresCompat.Capture(world, ctx);
+            }
+            sink.AddJson("mods.json", mods, mods.Count);
             sink.AddJson("liquids.json", liquids, ((JArray)liquids["liquids"]).Count);
             Mark("palette_and_liquids");
 
@@ -227,10 +237,19 @@ namespace CuWorldExport
             ctx.Deferred.Add(() => sink.AddJsonLines("objects.jsonl", walker.Objects));
             ctx.Deferred.Add(() => sink.AddJsonLines("tilemaps.jsonl", walker.Tilemaps));
 
-            sink.AddJsonLines("placements.jsonl", PlacementLog.Complete ? PlacementLog.Entries : new List<JObject>());
+            var placements = PlacementLog.Complete ? new List<JObject>(PlacementLog.Entries) : new List<JObject>();
+            if (Compat.CustomStructuresCompat.Mod != null)
+            {
+                placements.AddRange(Compat.CustomStructuresCompat.Placements(world, placements.Count, ctx));
+            }
+            sink.AddJsonLines("placements.jsonl", placements);
             if (PlacementLog.PatchFailed)
             {
                 ctx.Warnings.Add("At least one placement patch failed; placements.jsonl is incomplete.");
+            }
+            if (PlacementLog.ModHooksMissing.Count > 0)
+            {
+                ctx.Warnings.Add("placements.jsonl misses placements by mods whose methods changed: " + string.Join(", ", PlacementLog.ModHooksMissing));
             }
             if (!PlacementLog.Complete)
             {
@@ -266,7 +285,14 @@ namespace CuWorldExport
             foreach (var kv in Chainloader.PluginInfos)
             {
                 var meta = kv.Value.Metadata;
-                plugins.Add(new JObject { ["guid"] = meta.GUID, ["name"] = meta.Name, ["version"] = meta.Version.ToString() });
+                plugins.Add(new JObject
+                {
+                    ["guid"] = meta.GUID,
+                    ["name"] = meta.Name,
+                    ["version"] = meta.Version.ToString(),
+                    // Unity's == is false for a destroyed plugin, e.g. Casualties Together switched off in its menu.
+                    ["active"] = kv.Value.Instance != null,
+                });
             }
             return new JObject
             {
@@ -295,7 +321,7 @@ namespace CuWorldExport
                 ["duration_ms"] = durationMs,
                 ["timings_ms"] = JObject.FromObject(ctx.Timings),
                 ["stats"] = JObject.FromObject(ctx.Stats),
-                ["placements_complete"] = PlacementLog.Complete && !PlacementLog.PatchFailed,
+                ["placements_complete"] = PlacementLog.Complete && !PlacementLog.PatchFailed && PlacementLog.ModHooksMissing.Count == 0,
                 ["warnings"] = new JArray(ctx.Warnings),
                 ["files"] = sink.Files,
             };

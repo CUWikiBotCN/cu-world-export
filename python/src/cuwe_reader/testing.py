@@ -96,6 +96,17 @@ EXTRA_XFORM_CELLS = {
 FOOTSTEP_ERROR = "TypeLoadException: Could not load type 'FMOD.Studio.EventInstance'"
 BODY_ERROR = "InvalidOperationException: Sequence contains no elements"
 
+MODS = {
+    "cucorelib": {
+        "version": "1.2",
+        "tiles": [],
+        "liquid_tiles": [],
+        "buildings": [{"id": "examplecrate", "owner": "example.mod"}],
+        "structures": ["examplehut"],
+        "lookups_missing": [],
+    }
+}
+
 MANIFEST = {
     "format": "cuwe",
     "schema_version": 1,
@@ -1299,6 +1310,7 @@ def build_synthetic() -> SyntheticExport:
     b.put_json("chunks.json", chunks, count=len(chunk_records))
     b.put_json("palette.json", palette, count=len(palette["tiles"]))
     b.put_json("liquids.json", liquids, count=len(liquids["liquids"]))
+    b.put_json("mods.json", MODS, count=len(MODS))
     b.put_json("materials.json", b.materials, count=len(b.materials))
     b.put_jsonl("objects.jsonl", b.objects)
     b.put_jsonl("tilemaps.jsonl", [tilemap])

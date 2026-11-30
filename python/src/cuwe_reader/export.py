@@ -170,6 +170,11 @@ class Export:
         return self.read_json("liquids.json")
 
     @cached_property
+    def mods(self) -> dict[str, Any]:
+        """Content registered by mod libraries. Older exports have no mods.json."""
+        return self.read_json("mods.json") if self.exists("mods.json") else {}
+
+    @cached_property
     def materials(self) -> dict[str, Any]:
         return self.read_json("materials.json")
 
