@@ -20,7 +20,11 @@ namespace CuWorldExport.Compat
 
     internal sealed class MultiplayerState
     {
-        private static readonly string[] NamePrefixes = { "Character_", "Body_", "CharacterNametag_" };
+        private static readonly string[] NamePrefixes =
+        {
+            "Character_", "Body_", "CharacterNametag_", "GenCharacter_", "PlayerObject_",
+            "fingerpointercircle_", "fingerpointerarrow_",
+        };
 
         internal string Role;
         internal bool Anonymized;
@@ -32,9 +36,9 @@ namespace CuWorldExport.Compat
         internal MultiplayerPlayer PlayerWithRoot(Transform root) =>
             Players.FirstOrDefault(p => p.Body != null && p.Body.transform.root == root);
 
-        // Together names a player's objects Character_<name>, Body_<name> and
-        // CharacterNametag_<name>, and the nametag text is the name. Whole path segments are
-        // compared, so a name that is part of a longer word is left alone.
+        // Together names objects <prefix><name> or <prefix><name>_<suffix>, and the nametag
+        // text is the name. Whole path segments are compared, so a name that is part of a
+        // longer word is left alone.
         internal void ReplaceNames(JToken token)
         {
             switch (token)
@@ -69,7 +73,8 @@ namespace CuWorldExport.Compat
 
         private string ReplaceSegment(string segment)
         {
-            foreach (var player in Players.Where(p => !string.IsNullOrEmpty(p.Name)))
+            // Longest names first, so Body_A_B belongs to a player "A_B" before a player "A".
+            foreach (var player in Players.Where(p => !string.IsNullOrEmpty(p.Name)).OrderByDescending(p => p.Name.Length))
             {
                 if (segment == player.Name)
                 {
@@ -77,9 +82,10 @@ namespace CuWorldExport.Compat
                 }
                 foreach (var prefix in NamePrefixes)
                 {
-                    if (segment == prefix + player.Name)
+                    var named = prefix + player.Name;
+                    if (segment == named || segment.StartsWith(named + "_"))
                     {
-                        return prefix + Alias(player);
+                        return prefix + Alias(player) + segment.Substring(named.Length);
                     }
                 }
             }

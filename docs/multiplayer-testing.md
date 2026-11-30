@@ -70,6 +70,16 @@ start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -
 - CuWorldExport 的输出目录和精灵缓存也是共用的。不要让两个实例同时导出；一个导出完成后再让下一个开始。
 - 导出时主线程会停几秒。Together 的 LiteNetLib 在自己的线程上处理心跳，超时 10 秒，连接不应断开，但客户端画面会停住。
 
+## 第十三轮的经验（2026-11-30）
+
+- 主机上的 noclip 是作弊命令，要先由主机执行 `rule sv_cheats 1`（需要用户同意）。
+- 客户端上 `noclip` 命令是开关，连续执行会把它关掉；直接赋值 `ConsoleScript.instance.noClip = true` 更可靠。客户端设置 `noClipPos` 后角色是逐渐移过去的，不是瞬间传送，读坐标前要等几秒。
+- 用户在主菜单点红色联机按钮重新启用 Together 后，游戏会自动退出，需要重新启动。
+- 两个实例同时运行时，主机第一次导出用了约 33 秒（缓存是空的），第二次约 18 秒；单开时约 8 秒。导出期间客户端只是帧率下降，没有断线。
+- 导出期间 CuProf 会在 `<GAME>\BepInEx\CuProf\` 自动生成 `*_spike` 转储，这是导出卡顿引起的，不是故障。
+- 导出完成后单独轮询 `CuWorldExport.WorldExporter.Busy.ToString()`，直到它变为 `False`，再读 `LastResult`。
+- Together 的界面贴图（`healicon.png`、`inventory.png` 等）是运行时创建的，在 `sprites.json` 里标为 `texture_runtime`，这是正常的。
+
 ## 联机导出要检查什么
 
 - `world.json` 的 `multiplayer`：`role`、玩家数量和编号、每个玩家的 `object` 能在 `objects.jsonl` 里找到。

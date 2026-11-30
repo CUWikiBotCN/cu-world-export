@@ -320,7 +320,7 @@ One line per GameObject. The exporter walks all root objects of the active scene
 - `in_container` is the object id of the nearest ancestor with a `Container` component.
 - `player` (from 0.3.0, multiplayer only) is set on the root object of each player's character: `{"index": <world.json multiplayer index>, "local": <bool>}`.
 - `inactive_by` (from 0.3.0) names a mod that switched the object off although the game would keep it active. `casualties_together:chunk_sleep`: Together deactivates items and buildings outside the 3×3 chunks around each player. A consumer that draws the layer as the game holds it should treat these objects as active; their children keep their own `active_self`.
-- Together names player objects `Character_<name>`, `Body_<name>` and `CharacterNametag_<name>`, and the nametag text is the name. With `AnonymizePlayers` the exporter replaces such path segments and strings that equal a player name with `Player <index>`. Other text that contains a name is not changed.
+- Together puts player names into object names as `<prefix><name>` or `<prefix><name>_<suffix>`, with the prefixes `Character_`, `Body_`, `CharacterNametag_`, `GenCharacter_`, `PlayerObject_`, `fingerpointercircle_` and `fingerpointerarrow_`, and the nametag text is the name. With `AnonymizePlayers` the exporter replaces the name in such path segments, and strings that equal a player name, with `Player <index>`. Other text that contains a name is not changed.
 - Components from mods are listed with their type only; their fields are not dumped.
 
 #### Components
