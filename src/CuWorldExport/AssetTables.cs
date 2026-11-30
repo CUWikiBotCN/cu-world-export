@@ -34,7 +34,8 @@ namespace CuWorldExport
         internal int Count => _sprites.Count;
 
         // Sprite pixels are static game assets, so they are read from the GPU once and kept
-        // in a cache keyed by game version, loaded plugins, texture and crop. Readback is
+        // in a cache keyed by game version, loaded plugins, texture and crop. Textures
+        // created at runtime are read every time (see SpriteCache.IsAsset). Readback is
         // slow in this game: in round 4 a whole export ran in one 75 s frame, with 29
         // AsyncGPUReadback requests failing and falling back to ReadPixels. The wait below
         // therefore always yields a few frames and the counts go to the manifest.
@@ -46,11 +47,11 @@ namespace CuWorldExport
         {
             var table = new JObject();
             var pngByContent = new HashSet<string>();
-            var todo = new List<KeyValuePair<string, KeyValuePair<JObject, RectInt>>>();
-            var needed = new Dictionary<Texture, List<string>>();
+            var todo = new List<Candidate>();
+            var needed = new HashSet<Texture>();
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var hits = 0;
-            var candidates = new List<KeyValuePair<string, KeyValuePair<JObject, KeyValuePair<Texture, RectInt>>>>();
+            var candidates = new List<Candidate>();
 
             foreach (var kv in _sprites)
             {
@@ -78,13 +79,18 @@ namespace CuWorldExport
                 {
                     continue;
                 }
-                candidates.Add(new KeyValuePair<string, KeyValuePair<JObject, KeyValuePair<Texture, RectInt>>>(
-                    cache.Key(tex, crop), new KeyValuePair<JObject, KeyValuePair<Texture, RectInt>>(entry, new KeyValuePair<Texture, RectInt>(tex, crop))));
+                candidates.Add(new Candidate
+                {
+                    CacheKeyOrNull = SpriteCache.IsAsset(tex) ? cache.Key(tex, crop) : null,
+                    Entry = entry,
+                    Texture = tex,
+                    Crop = crop,
+                });
             }
 
             // Reading about 160 cached files took 2.3 s in one frame (about 14 ms per file on
             // the test machine); file reads need no Unity API, so they run on a worker thread.
-            var keys = candidates.Select(c => c.Key).ToList();
+            var keys = candidates.Where(c => c.CacheKeyOrNull != null).Select(c => c.CacheKeyOrNull).ToList();
             var read = System.Threading.Tasks.Task.Run(() =>
             {
                 var found = new Dictionary<string, byte[]>();
@@ -108,22 +114,14 @@ namespace CuWorldExport
             }
             foreach (var c in candidates)
             {
-                var entry = c.Value.Key;
-                var tex = c.Value.Value.Key;
-                var crop = c.Value.Value.Value;
-                if (cachedPngs.TryGetValue(c.Key, out var cached))
+                if (c.CacheKeyOrNull != null && cachedPngs.TryGetValue(c.CacheKeyOrNull, out var cached))
                 {
-                    entry["png"] = AddPng(sink, pngByContent, cached);
+                    c.Entry["png"] = AddPng(sink, pngByContent, cached);
                     hits++;
                     continue;
                 }
-                todo.Add(new KeyValuePair<string, KeyValuePair<JObject, RectInt>>(c.Key, new KeyValuePair<JObject, RectInt>(entry, crop)));
-                if (!needed.TryGetValue(tex, out var list))
-                {
-                    list = new List<string>();
-                    needed[tex] = list;
-                }
-                list.Add(c.Key);
+                todo.Add(c);
+                needed.Add(c.Texture);
             }
             ctx.Stats["sprites_total"] = _sprites.Count;
             ctx.Stats["sprites_cache_hits"] = hits;
@@ -131,7 +129,7 @@ namespace CuWorldExport
 
             var pixels = new Dictionary<Texture, Color32[]>();
             var pending = new List<KeyValuePair<Texture, KeyValuePair<RenderTexture, AsyncGPUReadbackRequest>>>();
-            foreach (var tex in needed.Keys)
+            foreach (var tex in needed)
             {
                 if (tex is Texture2D t2 && t2.isReadable && t2.format == TextureFormat.RGBA32)
                 {
@@ -211,23 +209,22 @@ namespace CuWorldExport
             var budget = System.Diagnostics.Stopwatch.StartNew();
             foreach (var item in todo)
             {
-                var entry = item.Value.Key;
-                var crop = item.Value.Value;
-                var texName = (string)entry["texture"];
-                var tex = needed.Keys.FirstOrDefault(t => t.name == texName && t.width == (int)entry["texture_size"][0] && t.height == (int)entry["texture_size"][1]);
-                if (tex == null || !pixels.TryGetValue(tex, out var texPixels))
+                if (!pixels.TryGetValue(item.Texture, out var texPixels))
                 {
                     continue;
                 }
                 try
                 {
-                    var png = PixelReader.CropPng(texPixels, tex.width, crop);
-                    cache.Put(item.Key, png);
-                    entry["png"] = AddPng(sink, pngByContent, png);
+                    var png = PixelReader.CropPng(texPixels, item.Texture.width, item.Crop);
+                    if (item.CacheKeyOrNull != null)
+                    {
+                        cache.Put(item.CacheKeyOrNull, png);
+                    }
+                    item.Entry["png"] = AddPng(sink, pngByContent, png);
                 }
                 catch (Exception e)
                 {
-                    ctx.Error("sprite:" + (string)entry["name"], "SpriteTable", e);
+                    ctx.Error("sprite:" + (string)item.Entry["name"], "SpriteTable", e);
                 }
                 if (budget.ElapsedMilliseconds >= FrameBudgetMs)
                 {
@@ -237,6 +234,14 @@ namespace CuWorldExport
             }
             ctx.Timings["sprites_encode"] = watch.ElapsedMilliseconds;
             sink.AddJson("sprites.json", table, table.Count);
+        }
+
+        private sealed class Candidate
+        {
+            internal string CacheKeyOrNull;
+            internal JObject Entry;
+            internal Texture Texture;
+            internal RectInt Crop;
         }
 
         private static string AddPng(ExportSink sink, HashSet<string> written, byte[] png)
@@ -258,6 +263,7 @@ namespace CuWorldExport
                 ["name"] = s.name,
                 ["texture"] = tex != null ? tex.name : null,
                 ["texture_size"] = tex != null ? Json.Arr(tex.width, tex.height) : null,
+                ["texture_runtime"] = tex != null && !SpriteCache.IsAsset(tex),
                 ["rect"] = Json.Arr(rect.x, rect.y, rect.width, rect.height),
                 ["pivot"] = Json.V2(s.pivot),
                 ["pixels_per_unit"] = s.pixelsPerUnit,
@@ -640,6 +646,11 @@ namespace CuWorldExport
                 System.IO.Directory.CreateDirectory(_dir);
             }
         }
+
+        // Unity gives objects loaded from game files positive instance IDs and objects
+        // created at runtime negative ones. Runtime textures (mod content, multiplayer
+        // skins) can share a name and size with other textures, so they skip the cache.
+        internal static bool IsAsset(Texture tex) => tex.GetInstanceID() > 0;
 
         internal string Key(Texture tex, RectInt crop) =>
             $"{tex.name}|{tex.width}x{tex.height}|{crop.x},{crop.y},{crop.width},{crop.height}";
