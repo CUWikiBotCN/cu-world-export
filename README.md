@@ -18,7 +18,7 @@ Structure placements (`placements.jsonl`) are only recorded while a layer genera
 
 CuWorldExport needs no other mod. When [CUCoreLib](https://github.com/jimmyking9999999/CUCoreLib) is installed, `mods.json` lists the tiles, liquid tiles, buildings and structures that CUCoreLib mods registered, with their stable ids and owning plugin, and `placements.jsonl` also lists CUCoreLib structures. When [Custom Structures](https://github.com/jimmyking9999999/CU-Custom-Structures) is installed, `mods.json` lists its structure definitions and the world project that replaced the layer, if any, and `placements.jsonl` lists where its structures were placed. CuWorldExport reads both mods by reflection: if an update changes one of the members it reads, that part is left out and the export names it, and the rest of the export still works.
 
-[Casualties Together](https://github.com/creaturefeaturelarry/casualties-together) blocks single player while it is active. Switched off in its menu, it does not affect exports. Exports during a multiplayer session are not supported yet.
+[Casualties Together](https://github.com/creaturefeaturelarry/casualties-together) blocks single player while it is active. Switched off in its menu, it does not affect exports. As host, an export also lists the players in `world.json` (`multiplayer`), marks every player's character, and marks the objects that Together switched off far from all players (`inactive_by`). Player names are kept unless `AnonymizePlayers` is set; please do not share exports or renders with other players' names without asking them. Exports as a client are not supported yet.
 
 Settings are in `BepInEx/config/cu.worldexport.cfg`:
 
@@ -30,6 +30,7 @@ Settings are in `BepInEx/config/cu.worldexport.cfg`:
 | `ForceTileRandomize` | true | Compute tile orientations for chunks never shown on screen (export only) |
 | `ForceLegIk` | true | Spread creature legs and grabber plant tentacles in chunks never shown on screen |
 | `UseSpriteCache` | true | Reuse sprite PNGs from `<OutputDir>/.sprite-cache` |
+| `AnonymizePlayers` | false | In multiplayer, write `Player 1`, `Player 2`, … instead of player names |
 | `IncludeSprites` | true | Write sprite pixels as PNG |
 | `IncludeComponentFields` | true | Dump all fields of game components |
 | `MaxCollectionItems` | 4096 | Truncation limit for arrays in field dumps |
@@ -44,7 +45,7 @@ The exporter reads fields by reflection and does not call property getters or me
 - With `ForceTileRandomize`, it computes tile orientations for chunks that were never on screen with the game's own algorithm and writes them to the export only; the Tilemaps are not changed. `chunks.json` marks these chunks `computed`.
 - With `ForceLegIk`, it runs the game's leg IK for creatures in chunks that were never on screen, so their legs are spread instead of collapsed. For grabber plants it first repeats the plant's own tip walk for 15 simulated seconds, so their tentacles are not folded at the root. Only leg state and the plant tips change.
 - It calls the pure lookups `WorldGeneration.GetBlockInfo`, `WorldGeneration.GetBackgroundColor`, and `AverageColor`, `CurrentTotal` and `Capacity` of liquid containers.
-- With CUCoreLib installed, it calls CUCoreLib's registry lookups (`TryGetDefinition`, `TryGetOwnerModGuid`, `TryGetTileId`, `TryGetDisplayColor`, `TryGetDisplayName`, `TryGet`, `GetRegisteredIds`, `GetRegisteredIndices`), which only read dictionaries. From Custom Structures it only reads fields.
+- With CUCoreLib installed, it calls CUCoreLib's registry lookups (`TryGetDefinition`, `TryGetOwnerModGuid`, `TryGetTileId`, `TryGetDisplayColor`, `TryGetDisplayName`, `TryGet`, `GetRegisteredIds`, `GetRegisteredIndices`), which only read dictionaries. From Custom Structures it only reads fields. From Casualties Together it reads the session flags `Net.IsRunning`, `IsClient` and `IsHost`, the player list (`playerName`, `playerId`, `IsLocal`, `IsHost`, `body`) and the state of its chunk sleep; these are fields and simple property getters.
 - For the `render` section of `world.json` it reads game settings with `Settings.Get`, a dictionary lookup, and loads the crystal ring prefab and sprite with `Resources.Load`, which only returns the assets.
 
 It does not simulate physics or open containers. Objects far from the camera keep their spawn positions; each object records whether its chunk was active.

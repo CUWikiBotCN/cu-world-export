@@ -120,6 +120,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
 | `liquid_registry` | From exporter 0.1.2: `Liquids.Registry`, liquid id → field dump of its `LiquidType` (includes `color`) |
 | `fields` | `{"WorldGeneration": {...}, "FluidManager": {...}}` generic field dumps (see objects) |
 | `render` | From exporter 0.2.0: rendering state, see below |
+| `multiplayer` | From exporter 0.3.0: multiplayer session state, see below; `null` when Casualties Together is not installed or is switched off |
 
 #### render
 
@@ -135,6 +136,23 @@ The state a renderer needs to reproduce the picture without the game's assets. E
 
 `components` is keyed by the volume component type name, for example `Bloom`, `ColorAdjustments`, `Tonemapping`. Each is `{"active", "parameters": {"<field>": {"override", "value"}}}`. Values are numbers, booleans, colours and vectors as arrays, enum names as strings, and textures as `{"name", "key"}`. A parameter with `override: false` is not applied; the renderer uses the URP default instead.
 
+#### multiplayer
+
+```json
+{
+  "mod": "casualties_together", "version": "5.5.5", "role": "host", "anonymized": false,
+  "players": [{"index": 1, "name": "...", "local": true, "host": true, "object": 1000, "body": 1002,
+               "char_type": 0, "position": [x, y], "alive": true}],
+  "chunk_sleep_objects": 1234,
+  "lookups_missing": []
+}
+```
+
+- `role` is `offline` (Together active, no session), `host`, `dedicated_server` or `client`; `null` when it could not be read.
+- `players` are ordered by Together's network id. `index` starts at 1 and stays the same within one export. `object` is the root object of the player's character in `objects.jsonl`, `body` the object with the `Body` component; both are `null` for a player without a body, for example a spectator.
+- `name` is the player name as Together shows it. With the exporter setting `AnonymizePlayers` it is `Player <index>`, and `anonymized` is true; the exporter then also replaces the names in object names, paths, TextMeshPro texts and `skipped.json` (see objects).
+- Player names are personal data, and screenshots of renders get shared. A consumer that shows player names, for example nametags or a player list, should offer to show `Player <index>` instead.
+- `chunk_sleep_objects` counts objects that Together switched off to save time (see `inactive_by` in objects).
 
 ### blocks.u16le.bin
 
@@ -292,7 +310,7 @@ One line per GameObject. The exporter walks all root objects of the active scene
   |---|---|
   | `terrain` | World chunk Tilemaps and their `ChunkBack` backgrounds. Their content is already in the grid files and `chunks.json` |
   | `world` | Generated content: entities, items, structure parts |
-  | `player` | The player character and everything under it |
+  | `player` | The player character and everything under it; from 0.3.0 every player's character in a multiplayer session |
   | `camera` | Objects under the main camera |
   | `ui` | Objects under a Canvas |
   | `overlay` | Line of sight, radiation line and similar full-screen helpers |
@@ -300,6 +318,10 @@ One line per GameObject. The exporter walks all root objects of the active scene
   | `scene` | Objects that come from the scene file: backdrop, border walls, managers |
 - `chunk` is the chunk under the object position, or `null` outside the world; `chunk_active` is then `null` too. `chunk_active` is true when that chunk's renderer was enabled. Only active chunks run physics, AI and IK, so positions in inactive chunks can be unsettled.
 - `in_container` is the object id of the nearest ancestor with a `Container` component.
+- `player` (from 0.3.0, multiplayer only) is set on the root object of each player's character: `{"index": <world.json multiplayer index>, "local": <bool>}`.
+- `inactive_by` (from 0.3.0) names a mod that switched the object off although the game would keep it active. `casualties_together:chunk_sleep`: Together deactivates items and buildings outside the 3×3 chunks around each player. A consumer that draws the layer as the game holds it should treat these objects as active; their children keep their own `active_self`.
+- Together names player objects `Character_<name>`, `Body_<name>` and `CharacterNametag_<name>`, and the nametag text is the name. With `AnonymizePlayers` the exporter replaces such path segments and strings that equal a player name with `Player <index>`. Other text that contains a name is not changed.
+- Components from mods are listed with their type only; their fields are not dumped.
 
 #### Components
 

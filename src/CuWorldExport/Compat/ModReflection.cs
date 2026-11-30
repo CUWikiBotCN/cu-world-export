@@ -72,6 +72,20 @@ namespace CuWorldExport.Compat
             return field;
         }
 
+        internal PropertyInfo FindStaticProperty(Type type, string name)
+        {
+            if (type == null)
+            {
+                return null;
+            }
+            var property = type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            if (property == null)
+            {
+                MissingMembers.Add(type.FullName + "." + name);
+            }
+            return property;
+        }
+
         private static bool ParametersMatch(ParameterInfo[] actual, Type[] expected)
         {
             if (actual.Length != expected.Length)

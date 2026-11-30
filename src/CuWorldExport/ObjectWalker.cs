@@ -17,15 +17,17 @@ namespace CuWorldExport
         private readonly bool _dumpFields;
         private readonly List<JToken> _objects = new List<JToken>();
         private readonly List<JToken> _tilemaps = new List<JToken>();
-        private Transform _playerRoot;
+        private readonly Compat.MultiplayerState _multiplayer;
+        private readonly HashSet<Transform> _playerRoots = new HashSet<Transform>();
         private Transform _cameraRoot;
         private Transform _gridRoot;
 
-        internal ObjectWalker(ExportContext ctx, WorldState world, bool dumpFields)
+        internal ObjectWalker(ExportContext ctx, WorldState world, bool dumpFields, Compat.MultiplayerState multiplayer)
         {
             _ctx = ctx;
             _world = world;
             _dumpFields = dumpFields;
+            _multiplayer = multiplayer;
         }
 
         internal List<JToken> Objects => _objects;
@@ -34,7 +36,17 @@ namespace CuWorldExport
         internal void Walk()
         {
             var player = PlayerCamera.main != null ? PlayerCamera.main.body : null;
-            _playerRoot = player != null ? player.transform.root : null;
+            if (player != null)
+            {
+                _playerRoots.Add(player.transform.root);
+            }
+            foreach (var other in _multiplayer?.Players ?? new List<Compat.MultiplayerPlayer>())
+            {
+                if (other.Body != null)
+                {
+                    _playerRoots.Add(other.Body.transform.root);
+                }
+            }
             _cameraRoot = Camera.main != null ? Camera.main.transform : null;
             _gridRoot = _world.World.worldGrid != null ? _world.World.worldGrid.transform : null;
 
@@ -74,6 +86,18 @@ namespace CuWorldExport
                 },
                 ["category"] = category,
             };
+            if (_multiplayer != null)
+            {
+                var player = parent == null ? _multiplayer.PlayerWithRoot(t) : null;
+                if (player != null)
+                {
+                    o["player"] = new JObject { ["index"] = player.Index, ["local"] = player.Local };
+                }
+                if (_multiplayer.ChunkSleepObjectIds.Contains(id))
+                {
+                    o["inactive_by"] = Compat.TogetherCompat.ChunkSleepMark;
+                }
+            }
 
             var chunk = _world.ChunkAt(t.position);
             if (chunk.HasValue)
@@ -244,7 +268,7 @@ namespace CuWorldExport
             {
                 return "camera";
             }
-            if (parentCategory == "player" || (_playerRoot != null && t == _playerRoot))
+            if (parentCategory == "player" || _playerRoots.Contains(t))
             {
                 return "player";
             }

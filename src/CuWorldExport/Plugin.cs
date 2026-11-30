@@ -27,6 +27,7 @@ namespace CuWorldExport
         internal ConfigEntry<bool> IncludeSprites;
         internal ConfigEntry<bool> IncludeComponentFields;
         internal ConfigEntry<bool> UseSpriteCache;
+        internal ConfigEntry<bool> AnonymizePlayers;
         internal ConfigEntry<int> MaxCollectionItems;
         internal ConfigEntry<int> MaxFieldDepth;
 
@@ -52,6 +53,8 @@ namespace CuWorldExport
                 "Write the pixels of every referenced sprite as PNG.");
             UseSpriteCache = Config.Bind("Export", "UseSpriteCache", true,
                 "Keep sprite PNGs in <OutputDir>/.sprite-cache and reuse them, so only new sprites are read from the GPU.");
+            AnonymizePlayers = Config.Bind("Export", "AnonymizePlayers", false,
+                "In multiplayer, write Player 1, Player 2, ... instead of player names.");
             IncludeComponentFields = Config.Bind("Export", "IncludeComponentFields", true,
                 "Dump all fields of game components by reflection.");
             MaxCollectionItems = Config.Bind("Export", "MaxCollectionItems", 4096,

@@ -169,6 +169,11 @@ class Export:
     def liquids(self) -> dict[str, Any]:
         return self.read_json("liquids.json")
 
+    @property
+    def multiplayer(self) -> dict[str, Any] | None:
+        """Multiplayer session state, or None for single player and older exports."""
+        return self.world.get("multiplayer")
+
     @cached_property
     def mods(self) -> dict[str, Any]:
         """Content registered by mod libraries. Older exports have no mods.json."""

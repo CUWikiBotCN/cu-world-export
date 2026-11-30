@@ -46,6 +46,16 @@ def test_mods(tmp_path, synthetic):
         assert export.mods == {}
 
 
+def test_multiplayer(tmp_path, synthetic):
+    with open_export(synthetic.write(tmp_path / "single.cuwe.zip")) as export:
+        assert export.multiplayer is None
+    world = json.loads(synthetic.files["world.json"])
+    world["multiplayer"] = {"role": "host", "players": [{"index": 1, "name": "Player 1"}]}
+    synthetic.files["world.json"] = json.dumps(world).encode()
+    with open_export(synthetic.write(tmp_path / "host.cuwe.zip")) as export:
+        assert export.multiplayer["players"][0]["index"] == 1
+
+
 def test_zip_and_dir_agree(export_zip, export_dir):
     with open_export(export_zip) as z, open_export(export_dir) as d:
         np.testing.assert_array_equal(z.blocks, d.blocks)

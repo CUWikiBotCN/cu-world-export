@@ -150,7 +150,12 @@ namespace CuWorldExport
             ctx.Timings["sprites"] = spriteWatch.ElapsedMilliseconds;
             try
             {
-                sink.AddJson("skipped.json", ctx.SkippedJson());
+                var skipped = ctx.SkippedJson();
+                if (ctx.Multiplayer != null && ctx.Multiplayer.Anonymized)
+                {
+                    ctx.Multiplayer.ReplaceNames(skipped);
+                }
+                sink.AddJson("skipped.json", skipped);
                 stopwatch.Stop();
                 sink.Finish(Manifest(ctx, sink, cfg, stopwatch.ElapsedMilliseconds));
                 LastPath = sink.FinalPath;
@@ -189,7 +194,17 @@ namespace CuWorldExport
             Mark("force_leg_ik");
 
             var dumpFields = cfg.IncludeComponentFields.Value;
-            sink.AddJson("world.json", ws.WorldJson(ctx, dumpFields));
+            var multiplayer = Compat.TogetherCompat.Mod != null
+                ? Compat.TogetherCompat.Capture(cfg.AnonymizePlayers.Value, ctx)
+                : null;
+            ctx.Multiplayer = multiplayer;
+            var worldJson = ws.WorldJson(ctx, dumpFields);
+            worldJson["multiplayer"] = multiplayer != null ? Compat.TogetherCompat.ToJson(multiplayer) : null;
+            if (multiplayer != null && multiplayer.Anonymized)
+            {
+                multiplayer.ReplaceNames(worldJson);
+            }
+            sink.AddJson("world.json", worldJson);
             var cells = (long)ws.Width * ws.Height;
             var blocks = ws.BlocksBytes();
             var fluid = ws.FluidBytes();
@@ -230,11 +245,18 @@ namespace CuWorldExport
             sink.AddJson("liquids.json", liquids, ((JArray)liquids["liquids"]).Count);
             Mark("palette_and_liquids");
 
-            var walker = new ObjectWalker(ctx, ws, dumpFields);
+            var walker = new ObjectWalker(ctx, ws, dumpFields, multiplayer);
             walker.Walk();
             Mark("object_walk");
             // Serialising the objects took about 2 s; it runs on the worker thread later.
-            ctx.Deferred.Add(() => sink.AddJsonLines("objects.jsonl", walker.Objects));
+            ctx.Deferred.Add(() =>
+            {
+                if (multiplayer != null && multiplayer.Anonymized)
+                {
+                    walker.Objects.ForEach(multiplayer.ReplaceNames);
+                }
+                sink.AddJsonLines("objects.jsonl", walker.Objects);
+            });
             ctx.Deferred.Add(() => sink.AddJsonLines("tilemaps.jsonl", walker.Tilemaps));
 
             var placements = PlacementLog.Complete ? new List<JObject>(PlacementLog.Entries) : new List<JObject>();
@@ -315,6 +337,7 @@ namespace CuWorldExport
                     ["max_collection_items"] = cfg.MaxCollectionItems.Value,
                     ["max_field_depth"] = cfg.MaxFieldDepth.Value,
                     ["use_sprite_cache"] = cfg.UseSpriteCache.Value,
+                    ["anonymize_players"] = cfg.AnonymizePlayers.Value,
                     ["pack_zip"] = cfg.PackZip.Value,
                 },
                 ["created_utc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
