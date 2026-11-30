@@ -30,6 +30,7 @@ namespace CuWorldExport.Compat
         internal bool Anonymized;
         internal readonly List<MultiplayerPlayer> Players = new List<MultiplayerPlayer>();
         internal readonly HashSet<int> ChunkSleepObjectIds = new HashSet<int>();
+        internal readonly HashSet<int> NetSyncedObjectIds = new HashSet<int>();
 
         internal string Alias(MultiplayerPlayer player) => "Player " + player.Index;
 
@@ -108,6 +109,7 @@ namespace CuWorldExport.Compat
         private static PropertyInfo _isHost;
         private static FieldInfo _players;
         private static FieldInfo _chunkSleepEntries;
+        private static FieldInfo _syncRegistry;
 
         internal static ModReflection Mod
         {
@@ -136,6 +138,7 @@ namespace CuWorldExport.Compat
             _isHost = _mod.FindStaticProperty(net, "IsHost");
             _players = _mod.FindStaticField(_mod.FindType("Together.ScavPlayer"), "ClientIdToPlayerDict");
             _chunkSleepEntries = _mod.FindStaticField(_mod.FindType("Together.ChunkSleep"), "ById");
+            _syncRegistry = _mod.FindStaticField(_mod.FindType("Together.NetObjectRegistry"), "SyncRegistry");
             if (_mod.MissingMembers.Count > 0)
             {
                 Plugin.Log.LogWarning("Casualties Together members not found, their data is left out of exports: " + string.Join(", ", _mod.MissingMembers));
@@ -147,10 +150,11 @@ namespace CuWorldExport.Compat
             var state = new MultiplayerState { Anonymized = anonymize, Role = Role() };
             ReadSection(ctx, Source, "players", () => { ReadPlayers(state); return null; });
             ReadSection(ctx, Source, "chunk_sleep", () => { ReadChunkSleep(state); return null; });
+            ReadSection(ctx, Source, "net_synced", () => { ReadSyncRegistry(state); return null; });
             return state;
         }
 
-        private static string Role()
+        internal static string Role()
         {
             if (!(_isRunning?.GetValue(null) is bool running))
             {
@@ -209,6 +213,21 @@ namespace CuWorldExport.Compat
             }
         }
 
+        private static void ReadSyncRegistry(MultiplayerState state)
+        {
+            if (!(_syncRegistry?.GetValue(null) is IDictionary registry))
+            {
+                return;
+            }
+            foreach (var key in registry.Keys)
+            {
+                if (key is GameObject go && go != null)
+                {
+                    state.NetSyncedObjectIds.Add(go.GetInstanceID());
+                }
+            }
+        }
+
         internal static JObject ToJson(MultiplayerState state)
         {
             var players = new JArray();
@@ -236,6 +255,7 @@ namespace CuWorldExport.Compat
                 ["anonymized"] = state.Anonymized,
                 ["players"] = players,
                 ["chunk_sleep_objects"] = state.ChunkSleepObjectIds.Count,
+                ["net_synced_objects"] = state.NetSyncedObjectIds.Count,
                 ["lookups_missing"] = new JArray(_mod.MissingMembers),
             };
         }

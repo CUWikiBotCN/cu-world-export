@@ -175,6 +175,11 @@ class Export:
         return self.world.get("multiplayer")
 
     @cached_property
+    def sync(self) -> dict[str, Any] | None:
+        """Which parts of a multiplayer client's world match the host; None in other exports."""
+        return self.read_json("sync.json") if self.exists("sync.json") else None
+
+    @cached_property
     def mods(self) -> dict[str, Any]:
         """Content registered by mod libraries. Older exports have no mods.json."""
         return self.read_json("mods.json") if self.exists("mods.json") else {}

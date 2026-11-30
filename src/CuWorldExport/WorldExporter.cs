@@ -205,6 +205,11 @@ namespace CuWorldExport
                 multiplayer.ReplaceNames(worldJson);
             }
             sink.AddJson("world.json", worldJson);
+            if (multiplayer?.Role == "client")
+            {
+                sink.AddJson("sync.json", Compat.TogetherSync.ClientJson(multiplayer));
+                ctx.Warnings.Add("Exported as a multiplayer client: only the region around the players matches the host; see sync.json. placements.jsonl comes from the client's own generation.");
+            }
             var cells = (long)ws.Width * ws.Height;
             var blocks = ws.BlocksBytes();
             var fluid = ws.FluidBytes();
@@ -344,7 +349,8 @@ namespace CuWorldExport
                 ["duration_ms"] = durationMs,
                 ["timings_ms"] = JObject.FromObject(ctx.Timings),
                 ["stats"] = JObject.FromObject(ctx.Stats),
-                ["placements_complete"] = PlacementLog.Complete && !PlacementLog.PatchFailed && PlacementLog.ModHooksMissing.Count == 0,
+                ["placements_complete"] = PlacementLog.Complete && !PlacementLog.PatchFailed && PlacementLog.ModHooksMissing.Count == 0
+                    && ctx.Multiplayer?.Role != "client",
                 ["warnings"] = new JArray(ctx.Warnings),
                 ["files"] = sink.Files,
             };

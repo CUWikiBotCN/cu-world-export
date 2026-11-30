@@ -54,6 +54,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
 | `palette.json` | yes | Block palette and tile assets |
 | `liquids.json` | yes | Liquid render information |
 | `liquids/<n>.png` | no | Liquid colour swatches |
+| `sync.json` | from 0.3.0, client only | Which parts of a multiplayer client's world match the host |
 | `mods.json` | from 0.3.0 | Content registered by mods such as CUCoreLib and Custom Structures |
 | `materials.json` | yes | Material table |
 | `objects.jsonl` | yes | All GameObjects of the active scene |
@@ -97,7 +98,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
   | `sprites.json`, `materials.json`, `mods.json` | number of keys |
   | other files | no `count` |
 - `plugins` lists every plugin BepInEx found. `active` (from 0.3.0) is false when the plugin object no longer exists; Casualties Together destroys itself when the player switches it off in its menu.
-- `placements_complete` is true only when the mod was loaded before the current layer started to generate and every placement hook was installed.
+- `placements_complete` is true only when the mod was loaded before the current layer started to generate, every placement hook was installed, and the export does not come from a multiplayer client.
 - `warnings` holds non-fatal problems, for example tilemap mismatches.
 - `stats` (exporter 0.1.6) counts sprite work: sprites in the table, cache hits, textures read from the GPU, async readbacks that succeeded, failed or did not finish, fallbacks to ReadPixels with their time, and frames spent waiting. With `UseSpriteCache`, sprite PNGs are kept in `<OutputDir>/.sprite-cache/<game version>-<plugin set hash>/` and reused by later exports; the cache never changes what an export contains.
 
@@ -152,7 +153,7 @@ The state a renderer needs to reproduce the picture without the game's assets. E
 - `players` are ordered by Together's network id. `index` starts at 1 and stays the same within one export. `object` is the root object of the player's character in `objects.jsonl`, `body` the object with the `Body` component; both are `null` for a player without a body, for example a spectator.
 - `name` is the player name as Together shows it. With the exporter setting `AnonymizePlayers` it is `Player <index>`, and `anonymized` is true; the exporter then also replaces the names in object names, paths, TextMeshPro texts and `skipped.json` (see objects).
 - Player names are personal data, and screenshots of renders get shared. A consumer that shows player names, for example nametags or a player list, should offer to show `Player <index>` instead.
-- `chunk_sleep_objects` counts objects that Together switched off to save time (see `inactive_by` in objects).
+- `chunk_sleep_objects` counts objects that Together switched off to save time (see `inactive_by` in objects). `net_synced_objects` counts objects that Together synchronises over the network (see `net_synced`).
 
 ### blocks.u16le.bin
 
@@ -239,6 +240,30 @@ A chunk whose `randomize` is `none` still has identity matrices. See `chunks.jso
 
 The game draws liquids as particles, one per filled cell, only near the camera. Each particle is a `cell_size` square centred on the block centre. Cell `(x, y)` is a surface cell when `fluid[x, y+1] == 0 && (fluid[x+1, y] == 0 || fluid[x-1, y] == 0)`; only the fluid grid matters, not blocks. Cells outside the grid count as 0 (the game never draws the outermost cells). A surface cell is `surface_height` tall and its centre moves by `surface_offset_y`. With this rule the inner top cells of a flat pool stay full height; only top cells next to an empty side are halved. `FluidManager.liquidColors` is not a render colour; its alpha is about 0. The swatch is the particle material rendered into a 32×32 texture. Treat it as best effort and compare it with `materials.json`.
 
+### sync.json
+
+Written only by a multiplayer client (`world.json` `multiplayer.role` is `client`). A client generates the layer itself from the host's random state, then receives the host's objects, and the host's blocks and liquids only near the players. Elsewhere the client's world is its own result. In tests the terrain caves matched the host when the client was connected while the layer generated, but structures were placed elsewhere (7% of all blocks differed); on a layer the client joined after it had generated, the whole terrain differed (38% of all blocks).
+
+```json
+{
+  "role": "client",
+  "sync_chunk_tiles": 32,
+  "grid": [32, 32],
+  "tiles": {
+    "log": "installed",
+    "region_now": {"x": 4, "y": 10, "w": 8, "h": 8},
+    "checked_seconds_ago": [[null, 12.3, ...], ...]
+  },
+  "fluid": {"regions": [{"player": 2, "chunks": {"x": 5, "y": 12, "w": 3, "h": 3}}]}
+}
+```
+
+- The world is divided into `grid` sync chunks of `sync_chunk_tiles` × `sync_chunk_tiles` blocks. Sync chunk `(cx, cy)` covers blocks `cx * 32` to `cx * 32 + 31` in x, and the same in y. Regions are given in sync chunks.
+- Blocks: about once a second the client sends the hashes of the sync chunks in a region around its player, and the host sends back the blocks of each chunk that differs. `checked_seconds_ago[cx][cy]` is the time from the last such check to the export, or `null` when the chunk was not checked on this layer. Changes the host made after the check are not included.
+- `log` is `installed` when the exporter recorded the checks. Otherwise (`missing`: the Together method was not found; `failed: ...`: recording stopped after an error) `checked_seconds_ago` is `null`, and only `region_now` is known.
+- `region_now` is the region the client checks at the time of the export. The exporter computes it the way Together does.
+- Liquids: the host sends the liquid around every player except the host's own player to all clients, one sync chunk at a time. `fluid.regions` lists these regions at the time of the export; the client simulates liquid everywhere else itself. The host also sends the chunk below a player who stands outside liquid; it is not listed.
+
 ### mods.json
 
 Content that mods registered, keyed by mod. The file is an empty object when no supported mod is loaded.
@@ -319,6 +344,7 @@ One line per GameObject. The exporter walks all root objects of the active scene
 - `chunk` is the chunk under the object position, or `null` outside the world; `chunk_active` is then `null` too. `chunk_active` is true when that chunk's renderer was enabled. Only active chunks run physics, AI and IK, so positions in inactive chunks can be unsettled.
 - `in_container` is the object id of the nearest ancestor with a `Container` component.
 - `player` (from 0.3.0, multiplayer only) is set on the root object of each player's character: `{"index": <world.json multiplayer index>, "local": <bool>}`.
+- `net_synced: true` (from 0.3.0, multiplayer only) marks objects that Together synchronises over the network. In a client export these are copies of the host's objects; world objects without it are left over from the client's own generation.
 - `inactive_by` (from 0.3.0) names a mod that switched the object off although the game would keep it active. `casualties_together:chunk_sleep`: Together deactivates items and buildings outside the 3×3 chunks around each player. A consumer that draws the layer as the game holds it should treat these objects as active; their children keep their own `active_self`.
 - Together puts player names into object names as `<prefix><name>` or `<prefix><name>_<suffix>`, with the prefixes `Character_`, `Body_`, `CharacterNametag_`, `GenCharacter_`, `PlayerObject_`, `fingerpointercircle_` and `fingerpointerarrow_`, and the nametag text is the name. With `AnonymizePlayers` the exporter replaces the name in such path segments, and strings that equal a player name, with `Player <index>`. Other text that contains a name is not changed.
 - Components from mods are listed with their type only; their fields are not dumped.

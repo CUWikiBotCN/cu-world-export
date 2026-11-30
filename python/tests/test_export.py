@@ -54,6 +54,10 @@ def test_multiplayer(tmp_path, synthetic):
     synthetic.files["world.json"] = json.dumps(world).encode()
     with open_export(synthetic.write(tmp_path / "host.cuwe.zip")) as export:
         assert export.multiplayer["players"][0]["index"] == 1
+        assert export.sync is None
+    synthetic.files["sync.json"] = json.dumps({"role": "client", "grid": [32, 32]}).encode()
+    with open_export(synthetic.write(tmp_path / "client.cuwe.zip")) as export:
+        assert export.sync["role"] == "client"
 
 
 def test_zip_and_dir_agree(export_zip, export_dir):

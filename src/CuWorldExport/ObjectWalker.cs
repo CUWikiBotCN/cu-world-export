@@ -97,6 +97,10 @@ namespace CuWorldExport
                 {
                     o["inactive_by"] = Compat.TogetherCompat.ChunkSleepMark;
                 }
+                if (_multiplayer.NetSyncedObjectIds.Contains(id))
+                {
+                    o["net_synced"] = true;
+                }
             }
 
             var chunk = _world.ChunkAt(t.position);

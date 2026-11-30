@@ -66,6 +66,10 @@ namespace CuWorldExport
         {
             PlacementLog.Entries.Clear();
             PlacementLog.Complete = true;
+            if (Compat.TogetherTileSyncLog.State == "installed")
+            {
+                Compat.TogetherTileSyncLog.Reset();
+            }
         }
     }
 

@@ -80,10 +80,19 @@ start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -
 - 导出完成后单独轮询 `CuWorldExport.WorldExporter.Busy.ToString()`，直到它变为 `False`，再读 `LastResult`。
 - Together 的界面贴图（`healicon.png`、`inventory.png` 等）是运行时创建的，在 `sprites.json` 里标为 `texture_runtime`，这是正常的。
 
+## 第十四轮的经验（2026-11-30）
+
+- 客户端的 noclip 保持不住：直接赋值和 `noclip` 命令都会在约 2 秒内被关掉，主机开了 `sv_cheats` 也一样。可以试 `rule AllowClientCheatCommands 1`（未验证），或者直接设置 `PlayerCamera.main.body.transform.position` 传送到安全的地面点。
+- 客户端开 noclip 时如果没有设 `noClipPos`，角色会朝默认目标 `(0, 0)` 漂移。
+- HotRepl 连续执行多次 eval 后可能报 `CS0584 Internal compiler error`，用 `npx @hotrepl/cli reset --url ws://127.0.0.1:<port>` 重置求值器即可，不用重启游戏。
+- 换层生成期间主机主线程繁忙，eval 会超时；生成结束后用 `status` 确认，不要只看 `wait` 的结果。
+- 地震会改变方块。地震之前核对过的同步块会过期，`sync.json` 的 `checked_seconds_ago` 能看出来。
+- 客户端和主机的差异：客户端在一层生成时已经在线，两边的洞穴地形一致，只有结构位置不同（第 1 层全图 7% 的方块不同）；客户端在这一层生成之后才加入，整片地形都不同（第 0 层 38%）。
+
 ## 联机导出要检查什么
 
 - `world.json` 的 `multiplayer`：`role`、玩家数量和编号、每个玩家的 `object` 能在 `objects.jsonl` 里找到。
 - 远端玩家的根对象 `category` 为 `player`，带 `player` 字段。
 - `chunk_sleep_objects` 大于 0，`objects.jsonl` 里对应数量的对象带 `inactive_by: casualties_together:chunk_sleep`，且 `active_self` 为 false。
 - `AnonymizePlayers` 开启时，`objects.jsonl`、`world.json`、`skipped.json` 里搜不到玩家名。
-- 客户端导出目前不受支持，结果只作参考：客户端只同步玩家附近的地形和液体，远处是它自己本地生成的结果。
+- 客户端导出：客户端只同步玩家附近的地形和液体，远处是它自己本地生成的结果，而且差别很大（见上一节）。`sync.json` 标出已核对的同步块。交换目录的 `tools\compare_sync.py <客户端导出> <主机导出>` 可以逐块对比两份导出的方块。
