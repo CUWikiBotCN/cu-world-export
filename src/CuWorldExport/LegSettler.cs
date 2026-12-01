@@ -8,8 +8,8 @@ using Object = UnityEngine.Object;
 namespace CuWorldExport
 {
     // Creature legs (IKHandle) only update in active chunks, so far legs stay
-    // collapsed at their spawn point. This runs the game's own leg update for
-    // those handles after setting targets (see below). Only leg state and the
+    // collapsed at their spawn point. This runs the game's IK step for those
+    // handles after setting targets (see below). Only leg state and the
     // GrabberPlant tip change; AI, physics and spawning are not touched.
     internal static class LegSettler
     {
@@ -21,16 +21,15 @@ namespace CuWorldExport
         private const int PlantFrames = 300;
         private const float PlantDt = 0.05f;
 
-        private static readonly MethodInfo IkUpdate = AccessTools.Method(typeof(IKHandle), "Update");
         private static readonly FieldInfo PlantNoise = AccessTools.Field(typeof(GrabberPlant), "moveNoise");
         private static readonly FieldInfo PlantOffset = AccessTools.Field(typeof(GrabberPlant), "randOffset");
 
         internal static HashSet<int> Run(WorldState ws, ExportContext ctx)
         {
             var forced = new HashSet<int>();
-            foreach (var spider in Object.FindObjectsOfType<SpiderHandler>())
+            foreach (var spider in Object.FindObjectsOfType<SpiderHandler>(true))
             {
-                if (IsActive(ws, spider.transform) || spider.legs == null || spider.targets == null)
+                if (!NeedsSettling(ws, ctx, spider.transform) || spider.legs == null || spider.targets == null)
                 {
                     continue;
                 }
@@ -63,10 +62,10 @@ namespace CuWorldExport
                 }
             }
             var plants = new HashSet<IKHandle>();
-            foreach (var plant in Object.FindObjectsOfType<GrabberPlant>())
+            foreach (var plant in Object.FindObjectsOfType<GrabberPlant>(true))
             {
                 var ik = plant.GetComponent<IKHandle>();
-                if (ik == null || ik.lineRenderer == null || IsActive(ws, plant.transform))
+                if (ik == null || ik.lineRenderer == null || !NeedsSettling(ws, ctx, plant.transform))
                 {
                     continue;
                 }
@@ -80,34 +79,26 @@ namespace CuWorldExport
                 {
                     ctx.Error(plant.name, "GrabberPlant tip", e);
                 }
-                finally
-                {
-                    ik.alwaysUpdate = false;
-                }
             }
-            foreach (var ik in Object.FindObjectsOfType<IKHandle>())
+            foreach (var ik in Object.FindObjectsOfType<IKHandle>(true))
             {
                 if (plants.Contains(ik) || ik.alwaysUpdate || ik.doPos || ik.lineRenderer == null
-                    || IsActive(ws, ik.transform))
+                    || !NeedsSettling(ws, ctx, ik.transform))
                 {
                     continue;
                 }
                 try
                 {
-                    ik.alwaysUpdate = true;
                     for (var f = 0; f < Frames; f++)
                     {
-                        IkUpdate.Invoke(ik, null);
+                        ik.UpdateIK();
                     }
+                    WriteLine(ik);
                     forced.Add(ik.gameObject.GetInstanceID());
                 }
                 catch (Exception e)
                 {
-                    ctx.Error(ik.name, "IKHandle.Update", e);
-                }
-                finally
-                {
-                    ik.alwaysUpdate = false;
+                    ctx.Error(ik.name, "IKHandle.UpdateIK", e);
                 }
             }
             return forced;
@@ -117,8 +108,8 @@ namespace CuWorldExport
         // folds the whole tentacle next to the root. This repeats the tip walk of
         // GrabberPlant.Update (holding nothing, time scale 1) with the plant's own noise and
         // offset, and runs the IK every step, so the tentacle takes the curled pose it has
-        // in game. Ground checks use read-only Physics2D queries. IKHandle.Update runs once
-        // at the end to write the LineRenderer.
+        // in game. Ground checks use read-only Physics2D queries. The LineRenderer is written
+        // once at the end.
         private static void WanderPlant(GrabberPlant plant, IKHandle ik)
         {
             var noise = (FastNoiseLite)PlantNoise.GetValue(plant);
@@ -129,7 +120,6 @@ namespace CuWorldExport
             }
             var ground = LayerMask.GetMask("Ground");
             var tip = plant.tipPos;
-            ik.alwaysUpdate = true;
             for (var f = 0; f < PlantFrames; f++)
             {
                 var t = f * PlantDt;
@@ -154,17 +144,35 @@ namespace CuWorldExport
                 {
                     tip = Vector2.Lerp(tip, Vector2.up * 2f, PlantDt * 2f);
                 }
-                // The IK step of IKHandle.Update; the LineRenderer is written once below.
                 ik.UpdateIK();
             }
             plant.tipPos = tip;
-            IkUpdate.Invoke(ik, null);
+            WriteLine(ik);
         }
 
-        private static bool IsActive(WorldState ws, Transform t)
+        // What IKHandle.Update writes after its IK step. Calling Update itself would also run
+        // other mods' patches on it; Casualties Together 5.5.5 skipped it outside the local
+        // player's chunks, which left every forced line on one point.
+        private static void WriteLine(IKHandle ik)
+        {
+            ik.lineRenderer.SetPosition(0, ik.rootPos);
+            for (var i = 0; i < ik.segments.Count; i++)
+            {
+                var pos = ik.segments[i].pos;
+                ik.lineRenderer.SetPosition(i + 1, new Vector3(pos.x, pos.y, -i * 0.02f));
+            }
+        }
+
+        // Objects that a mod switched off far from the players (Casualties Together) never
+        // update either. Other inactive objects, such as templates, are left alone.
+        private static bool NeedsSettling(WorldState ws, ExportContext ctx, Transform t)
         {
             var chunk = ws.ChunkAt(t.position);
-            return chunk.HasValue && ws.ChunkRendererEnabled(chunk.Value);
+            if (chunk.HasValue && ws.ChunkRendererEnabled(chunk.Value))
+            {
+                return false;
+            }
+            return t.gameObject.activeInHierarchy || (ctx.Multiplayer != null && ctx.Multiplayer.SwitchedOffOnlyByMods(t));
         }
     }
 }

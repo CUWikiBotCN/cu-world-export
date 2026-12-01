@@ -187,6 +187,10 @@ namespace CuWorldExport
                 ws.ComputeRandomize(ctx);
             }
             Mark("randomize_setup");
+            var multiplayer = Compat.TogetherCompat.Mod != null
+                ? Compat.TogetherCompat.Capture(cfg.AnonymizePlayers.Value, ctx)
+                : null;
+            ctx.Multiplayer = multiplayer;
             if (cfg.ForceLegIk.Value)
             {
                 ctx.ForcedIk = LegSettler.Run(ws, ctx);
@@ -194,10 +198,6 @@ namespace CuWorldExport
             Mark("force_leg_ik");
 
             var dumpFields = cfg.IncludeComponentFields.Value;
-            var multiplayer = Compat.TogetherCompat.Mod != null
-                ? Compat.TogetherCompat.Capture(cfg.AnonymizePlayers.Value, ctx)
-                : null;
-            ctx.Multiplayer = multiplayer;
             var worldJson = ws.WorldJson(ctx, dumpFields);
             worldJson["multiplayer"] = multiplayer != null ? Compat.TogetherCompat.ToJson(multiplayer) : null;
             if (multiplayer != null && multiplayer.Anonymized)

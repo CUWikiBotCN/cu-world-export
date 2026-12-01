@@ -101,6 +101,8 @@ start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -
 
 - `world.json` 的 `multiplayer`：`role`、玩家数量和编号、每个玩家的 `object` 能在 `objects.jsonl` 里找到。
 - 远端玩家的根对象 `category` 为 `player`，带 `player` 字段。
-- `chunk_sleep_objects` 大于 0，`objects.jsonl` 里对应数量的对象带 `inactive_by: casualties_together:chunk_sleep`，且 `active_self` 为 false。
+- `chunk_sleep_objects` 大于 0，`objects.jsonl` 里对应数量的对象带 `inactive_by: casualties_together:chunk_sleep`，且 `active_self` 为 false。`inactive_by_counts` 的各项数量和 `objects.jsonl` 里各个 `inactive_by` 值的数量一致。
+- 名为 `wallholes` 的对象要么开启，要么带 `inactive_by`。
+- 带 `ik_forced` 的 LineRenderer 不应所有点都在同一个位置。生物的腿（带 `IKHandle` 的 LineRenderer）不带 `ik_forced` 时，也不应所有点都在同一个位置；第十五轮 0.3.1-dev 的主机导出里有 420 条这样的腿，都属于被 chunk sleep 关掉的生物，之后的版本会把它们也算进去。
 - `AnonymizePlayers` 开启时，`objects.jsonl`、`world.json`、`skipped.json` 里搜不到玩家名。
 - 客户端导出：客户端只同步玩家附近的地形和液体，远处是它自己本地生成的结果，而且差别很大（见上一节）。`sync.json` 标出已核对的同步块。交换目录的 `tools\compare_sync.py <客户端导出> <主机导出>` 可以逐块对比两份导出的方块。
