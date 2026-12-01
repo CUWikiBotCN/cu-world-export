@@ -93,9 +93,9 @@ namespace CuWorldExport
                 {
                     o["player"] = new JObject { ["index"] = player.Index, ["local"] = player.Local };
                 }
-                if (_multiplayer.ChunkSleepObjectIds.Contains(id))
+                if (_multiplayer.InactiveBy.TryGetValue(id, out var mark))
                 {
-                    o["inactive_by"] = Compat.TogetherCompat.ChunkSleepMark;
+                    o["inactive_by"] = mark;
                 }
                 if (_multiplayer.NetSyncedObjectIds.Contains(id))
                 {

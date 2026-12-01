@@ -16,6 +16,7 @@ namespace CuWorldExport.Compat
         internal bool Local;
         internal bool Host;
         internal Body Body;
+        internal bool? BodyFrozen;
     }
 
     internal sealed class MultiplayerState
@@ -29,10 +30,31 @@ namespace CuWorldExport.Compat
         internal string Role;
         internal bool Anonymized;
         internal readonly List<MultiplayerPlayer> Players = new List<MultiplayerPlayer>();
-        internal readonly HashSet<int> ChunkSleepObjectIds = new HashSet<int>();
+        // Object instance id to the mark of the first Together mechanism that switched it off.
+        internal readonly Dictionary<int, string> InactiveBy = new Dictionary<int, string>();
         internal readonly HashSet<int> NetSyncedObjectIds = new HashSet<int>();
 
         internal string Alias(MultiplayerPlayer player) => "Player " + player.Index;
+
+        internal void MarkInactive(GameObject go, string mark)
+        {
+            if (go != null && !go.activeSelf && !InactiveBy.ContainsKey(go.GetInstanceID()))
+            {
+                InactiveBy.Add(go.GetInstanceID(), mark);
+            }
+        }
+
+        internal bool SwitchedOffOnlyByMods(Transform t)
+        {
+            for (var cur = t; cur != null; cur = cur.parent)
+            {
+                if (!cur.gameObject.activeSelf && !InactiveBy.ContainsKey(cur.gameObject.GetInstanceID()))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
 
         internal MultiplayerPlayer PlayerWithRoot(Transform root) =>
             Players.FirstOrDefault(p => p.Body != null && p.Body.transform.root == root);
@@ -101,6 +123,8 @@ namespace CuWorldExport.Compat
         internal const string Guid = "CasualtiesMP";
         internal const string Source = "casualties_together";
         internal const string ChunkSleepMark = Source + ":chunk_sleep";
+        internal const string CullWorldMark = Source + ":cull_world";
+        internal const string WallholeZonesMark = Source + ":wallhole_zones";
 
         private static bool _probed;
         private static ModReflection _mod;
@@ -110,6 +134,9 @@ namespace CuWorldExport.Compat
         private static FieldInfo _players;
         private static FieldInfo _chunkSleepEntries;
         private static FieldInfo _syncRegistry;
+        private static FieldInfo _cullEntries;
+        private static FieldInfo _wallholes;
+        private static FieldInfo _farBodies;
 
         internal static ModReflection Mod
         {
@@ -139,6 +166,9 @@ namespace CuWorldExport.Compat
             _players = _mod.FindStaticField(_mod.FindType("Together.ScavPlayer"), "ClientIdToPlayerDict");
             _chunkSleepEntries = _mod.FindStaticField(_mod.FindType("Together.ChunkSleep"), "ById");
             _syncRegistry = _mod.FindStaticField(_mod.FindType("Together.NetObjectRegistry"), "SyncRegistry");
+            _cullEntries = _mod.FindStaticField(_mod.FindType("Together.CullWorld"), "Entries");
+            _wallholes = _mod.FindStaticField(_mod.FindType("Together.WallholeZones"), "Holes");
+            _farBodies = _mod.FindStaticField(_mod.FindType("Together.FarBody"), "Held");
             if (_mod.MissingMembers.Count > 0)
             {
                 Plugin.Log.LogWarning("Casualties Together members not found, their data is left out of exports: " + string.Join(", ", _mod.MissingMembers));
@@ -149,7 +179,10 @@ namespace CuWorldExport.Compat
         {
             var state = new MultiplayerState { Anonymized = anonymize, Role = Role() };
             ReadSection(ctx, Source, "players", () => { ReadPlayers(state); return null; });
+            ReadSection(ctx, Source, "far_bodies", () => { ReadFarBodies(state); return null; });
             ReadSection(ctx, Source, "chunk_sleep", () => { ReadChunkSleep(state); return null; });
+            ReadSection(ctx, Source, "cull_world", () => { ReadCullWorld(state); return null; });
+            ReadSection(ctx, Source, "wallhole_zones", () => { ReadWallholeZones(state); return null; });
             ReadSection(ctx, Source, "net_synced", () => { ReadSyncRegistry(state); return null; });
             return state;
         }
@@ -205,10 +238,69 @@ namespace CuWorldExport.Compat
             }
             foreach (DictionaryEntry kv in entries)
             {
-                var go = Member(kv.Value, "Go") as GameObject;
-                if (Member(kv.Value, "Asleep") is true && go != null && !go.activeSelf)
+                if (Member(kv.Value, "Asleep") is true)
                 {
-                    state.ChunkSleepObjectIds.Add(go.GetInstanceID());
+                    state.MarkInactive(Member(kv.Value, "Go") as GameObject, ChunkSleepMark);
+                }
+            }
+        }
+
+        // From 5.5.6: props and enemies outside the camera view that ChunkSleep still keeps awake.
+        private static void ReadCullWorld(MultiplayerState state)
+        {
+            if (!(_cullEntries?.GetValue(null) is IEnumerable entries))
+            {
+                return;
+            }
+            foreach (var entry in entries)
+            {
+                if (Member(entry, "Parked") is true)
+                {
+                    state.MarkInactive(Member(entry, "Go") as GameObject, CullWorldMark);
+                }
+            }
+        }
+
+        // Wall holes outside the 3×3 chunks around this machine's own player.
+        private static void ReadWallholeZones(MultiplayerState state)
+        {
+            if (!(_wallholes?.GetValue(null) is IEnumerable holes))
+            {
+                return;
+            }
+            foreach (var hole in holes)
+            {
+                if (Member(hole, "On") is false)
+                {
+                    state.MarkInactive(Member(hole, "Go") as GameObject, WallholeZonesMark);
+                }
+            }
+        }
+
+        // From 5.5.6 a client stops simulating remote players outside its view.
+        private static void ReadFarBodies(MultiplayerState state)
+        {
+            var held = _farBodies?.GetValue(null) as IDictionary;
+            var frozenBodies = new HashSet<Body>();
+            if (held != null)
+            {
+                foreach (var netBody in held.Keys)
+                {
+                    if (Member(netBody, "body") is Body body && body != null)
+                    {
+                        frozenBodies.Add(body);
+                    }
+                }
+            }
+            foreach (var player in state.Players)
+            {
+                if (player.Local || state.Role != "client")
+                {
+                    player.BodyFrozen = false;
+                }
+                else if (held != null)
+                {
+                    player.BodyFrozen = player.Body != null && frozenBodies.Contains(player.Body);
                 }
             }
         }
@@ -245,6 +337,7 @@ namespace CuWorldExport.Compat
                     ["char_type"] = hasBody ? (JToken)p.Body.charType : null,
                     ["position"] = hasBody ? Json.V2(p.Body.transform.position) : null,
                     ["alive"] = hasBody ? (JToken)(p.Body.brainHealth > 0f) : null,
+                    ["body_frozen"] = p.BodyFrozen,
                 });
             }
             return new JObject
@@ -254,7 +347,8 @@ namespace CuWorldExport.Compat
                 ["role"] = state.Role,
                 ["anonymized"] = state.Anonymized,
                 ["players"] = players,
-                ["chunk_sleep_objects"] = state.ChunkSleepObjectIds.Count,
+                ["chunk_sleep_objects"] = state.InactiveBy.Values.Count(mark => mark == ChunkSleepMark),
+                ["inactive_by_counts"] = JObject.FromObject(state.InactiveBy.Values.GroupBy(mark => mark).ToDictionary(g => g.Key, g => g.Count())),
                 ["net_synced_objects"] = state.NetSyncedObjectIds.Count,
                 ["lookups_missing"] = new JArray(_mod.MissingMembers),
             };

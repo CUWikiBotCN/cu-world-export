@@ -141,10 +141,12 @@ The state a renderer needs to reproduce the picture without the game's assets. E
 
 ```json
 {
-  "mod": "casualties_together", "version": "5.5.5", "role": "host", "anonymized": false,
+  "mod": "casualties_together", "version": "5.5.6", "role": "host", "anonymized": false,
   "players": [{"index": 1, "name": "...", "local": true, "host": true, "object": 1000, "body": 1002,
-               "char_type": 0, "position": [x, y], "alive": true}],
+               "char_type": 0, "position": [x, y], "alive": true, "body_frozen": false}],
   "chunk_sleep_objects": 1234,
+  "inactive_by_counts": {"casualties_together:chunk_sleep": 1234, "casualties_together:wallhole_zones": 98},
+  "net_synced_objects": 2345,
   "lookups_missing": []
 }
 ```
@@ -152,9 +154,12 @@ The state a renderer needs to reproduce the picture without the game's assets. E
 - `role` is `offline` (Together active, no session), `host`, `dedicated_server` or `client`; `null` when it could not be read.
 - `players` are ordered by Together's network id. `index` starts at 1 and stays the same within one export. `object` is the root object of the player's character in `objects.jsonl`, `body` the object with the `Body` component; both are `null` for a player without a body, for example a spectator.
 - `name` is the player name as Together shows it. With the exporter setting `AnonymizePlayers` it is `Player <index>`, and `anonymized` is true; the exporter then also replaces the names in object names, paths, TextMeshPro texts and `skipped.json` (see objects).
+- `body_frozen` (from 0.3.1) is true for a remote player whose body Together froze on this client. From Together 5.5.6 a client stops simulating remote players outside its view: their pose stays as it was, physics stops, and their components (lights included) are switched off, so `enabled` is false on them in `objects.jsonl`. In a test the root `position` still followed the player. It is false for the local player and in host exports, and `null` when it could not be read (Together before 5.5.6 does not freeze bodies).
 - Player names are personal data, and screenshots of renders get shared. A consumer that shows player names, for example nametags or a player list, should offer to show `Player <index>` instead.
-- `chunk_sleep_objects` counts objects that Together switched off to save time (see `inactive_by` in objects).
-- Not exported: the random state Together sends to clients before a layer generates, and Together's game rules. The random state does not reproduce a layer (in tests, client and host got the same state and still placed structures differently), and the game has no seed to enter it into. The rules only change play (chat, PvP, revival, nametags and similar), not the layer. Either can be added when a consumer needs it. `net_synced_objects` counts objects that Together synchronises over the network (see `net_synced`).
+- `chunk_sleep_objects` counts objects that Together's chunk sleep switched off to save time (see `inactive_by` in objects). `inactive_by_counts` (from 0.3.1) counts the objects per `inactive_by` mark.
+- `net_synced_objects` counts objects that Together synchronises over the network (see `net_synced`).
+- A multiplayer layer is not the vanilla layer for the same run. For example, Together 5.5.6 removes the liquid and several traps (geysers, saw blades, coils, gun mines, stalactites, bear traps, spike stabbers) from the top chunk row after the layer generates. `placements.jsonl` still lists what generation placed.
+- Not exported: the random state Together sends to clients before a layer generates, and Together's game rules. The random state does not reproduce a layer (in tests, client and host got the same state and still placed structures differently), and the game has no seed to enter it into. The rules only change play (chat, PvP, revival, nametags and similar), not the layer. Either can be added when a consumer needs it.
 
 ### blocks.u16le.bin
 
@@ -346,7 +351,10 @@ One line per GameObject. The exporter walks all root objects of the active scene
 - `in_container` is the object id of the nearest ancestor with a `Container` component.
 - `player` (from 0.3.0, multiplayer only) is set on the root object of each player's character: `{"index": <world.json multiplayer index>, "local": <bool>}`.
 - `net_synced: true` (from 0.3.0, multiplayer only) marks objects that Together synchronises over the network. In a client export these are copies of the host's objects; world objects without it are left over from the client's own generation.
-- `inactive_by` (from 0.3.0) names a mod that switched the object off although the game would keep it active. `casualties_together:chunk_sleep`: Together deactivates items and buildings outside the 3×3 chunks around each player. A consumer that draws the layer as the game holds it should treat these objects as active; their children keep their own `active_self`.
+- `inactive_by` (from 0.3.0) names a mod that switched the object off although the game would keep it active. A consumer that draws the layer as the game holds it should treat these objects as active; their children keep their own `active_self`. New values can appear; treat an unknown value the same way. Casualties Together uses several mechanisms, and the area each keeps awake depends on the Together version and its settings:
+  - `casualties_together:chunk_sleep`: items and buildings far from the players. Up to Together 5.5.5 that is outside the 3×3 chunks around each player; from 5.5.6, with its `CpuAdv` setting on (the default), outside the camera view of each player plus 8 units, 60 units for enemies and hazards.
+  - `casualties_together:cull_world` (from 0.3.1, Together 5.5.6 and later): items, buildings, creatures and wall holes near the edge of the view that Together's view culling switched off.
+  - `casualties_together:wallhole_zones` (from 0.3.1): wall holes (`wallholes` objects in the chunk tilemaps) outside the 3×3 chunks around this machine's own player. 0.3.0 exports leave these unmarked.
 - Together puts player names into object names as `<prefix><name>` or `<prefix><name>_<suffix>`, with the prefixes `Character_`, `Body_`, `CharacterNametag_`, `GenCharacter_`, `PlayerObject_`, `fingerpointercircle_` and `fingerpointerarrow_`, and the nametag text is the name. With `AnonymizePlayers` the exporter replaces the name in such path segments, and strings that equal a player name, with `Player <index>`. Other text that contains a name is not changed.
 - Components from mods are listed with their type only; their fields are not dumped.
 

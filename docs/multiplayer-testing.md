@@ -89,6 +89,14 @@ start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -
 - 地震会改变方块。地震之前核对过的同步块会过期，`sync.json` 的 `checked_seconds_ago` 能看出来。
 - 客户端和主机的差异：客户端在一层生成时已经在线，两边的洞穴地形一致，只有结构位置不同（第 1 层全图 7% 的方块不同）；客户端在这一层生成之后才加入，整片地形都不同（第 0 层 38%）。
 
+## Together 5.5.6 的变化（2026-12-01，静态分析）
+
+- 游戏进程启动时会把自己设为高优先级（以管理员身份运行时是实时优先级）。多开时其他程序会更卡，控制脚本的超时可能需要放宽。
+- 新的视野剔除默认开启，配置在 Together 的 BepInEx 配置文件 `[CpuAdv]` 节，`Enabled = false` 可以关掉，用来做对照。开启时 chunk sleep 只让每个玩家视野外 8 格（敌人和陷阱 60 格）内的物体保持开启，比 5.5.5 的 3×3 区块小得多，所以 `chunk_sleep_objects` 会明显变多。
+- 客户端会冻结视野外的远端玩家（姿势、物理和组件），客户端导出里这些玩家 `body_frozen` 为 true。第十五轮里被冻结玩家的位置仍然跟着主机更新。
+- 5.5.5 会跳过视野外的 `IKHandle.Update`，导致 0.3.0 的主机导出里强制计算的腿全部缩成一个点；0.3.1 不再调用这个方法。
+- Together 升级包自带的 `patchers\CT_AutoUpdateApplier.dll` 是自动更新程序，测试环境不安装。
+
 ## 联机导出要检查什么
 
 - `world.json` 的 `multiplayer`：`role`、玩家数量和编号、每个玩家的 `object` 能在 `objects.jsonl` 里找到。
