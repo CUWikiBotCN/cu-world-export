@@ -9,7 +9,7 @@ A BepInEx 5 plugin for **Casualties Unknown** that exports the whole current lay
 ## Use
 
 1. Install BepInEx 5 (x64, Mono) for the game.
-2. Download `CuWorldExport-<version>.zip` from [Releases](https://github.com/Werewolf-Wu/cu-world-export/releases) and extract it into the game folder, so that `CuWorldExport.dll` ends up in `BepInEx/plugins/CuWorldExport/`. Or build it yourself (see [Build](#build)).
+2. Download `CuWorldExport-<version>.zip` from [Releases](https://github.com/CUWikiBotCN/cu-world-export/releases) and extract it into the game folder, so that `CuWorldExport.dll` ends up in `BepInEx/plugins/CuWorldExport/`. Or build it yourself (see [Build](#build)).
 3. Play as usual. Whenever a layer has finished generating, press **F9**. The file appears in `<game folder>/CUWorldExport/`.
 
 Structure placements (`placements.jsonl`) are only recorded while a layer generates, so the plugin must be loaded before the layer starts. The game saves only between layers, so a run continued from a save also generates its layer. All other data does not depend on this.
