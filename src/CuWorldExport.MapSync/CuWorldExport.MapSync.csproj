@@ -15,6 +15,9 @@
     <BepInExCoreDir>$(GameDir)/BepInEx/core</BepInExCoreDir>
     <!-- Keep local paths (and user names) out of the DLL's debug directory. -->
     <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))=/_/</PathMap>
+    <!-- A PDB's checksum is stored in the DLL and depends on the checkout folder, so release builds
+         would differ between machines. Releases ship no PDB. -->
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
 
   <Target Name="CheckGameDir" BeforeTargets="ResolveAssemblyReferences">

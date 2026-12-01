@@ -73,7 +73,7 @@ dotnet build src/CuWorldExport.MapSync/CuWorldExport.MapSync.csproj -c Release  
 
 The build references the game's assemblies from `GameDir`; nothing from the game is stored in this repository.
 
-Releases are built this way on a maintainer's machine and published by hand: the build needs the game's assemblies, which cannot be stored in this repository or in public CI. Each release lists the commit it was built from, the game and BepInEx versions it was tested with, and the SHA-256 of each DLL. The build is deterministic and the project maps local paths away, so anyone with the same game version and .NET SDK can rebuild the tag and compare. Each DLL embeds the commit id in its informational version (`0.2.0+<commit>`).
+Releases are built this way on a maintainer's machine and published by hand: the build needs the game's assemblies, which cannot be stored in this repository or in public CI. Each release lists the commit it was built from, the game and BepInEx versions it was tested with, and the SHA-256 of each DLL. The build is deterministic, maps local paths away and writes no PDB in Release, so anyone with the same game version and .NET SDK can rebuild the tag and compare. Each DLL embeds the commit id in its informational version (`0.2.0+<commit>`).
 
 ## Legal
 
