@@ -14,7 +14,7 @@ namespace CuWorldExport
     {
         public const string Guid = "cu.worldexport";
         public const string Name = "CuWorldExport";
-        public const string Version = "0.3.2";
+        public const string Version = "0.3.3";
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;
@@ -62,7 +62,9 @@ namespace CuWorldExport
             MaxFieldDepth = Config.Bind("Export", "MaxFieldDepth", 3,
                 "Nesting depth for plain C# objects in field dumps.");
 
-            PatchEach(new Harmony(Guid));
+            var harmony = new Harmony(Guid);
+            PatchEach(harmony);
+            PatchBuildingStart(harmony);
             Log.LogMessage($"{Name} {Version} loaded. Press {Hotkey.Value} in a generated layer to export.");
         }
 
@@ -84,6 +86,20 @@ namespace CuWorldExport
                     PlacementLog.PatchFailed = true;
                     Log.LogError($"Patch {type.Name} failed; placements.jsonl will be incomplete. {e}");
                 }
+            }
+        }
+
+        // Last among prefixes, so it sees the id the original Start will look the name up with.
+        private static void PatchBuildingStart(Harmony harmony)
+        {
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(BuildingEntity), "Start"),
+                    prefix: new HarmonyMethod(typeof(LocalizedNames), nameof(LocalizedNames.RecordIdAtStart)) { priority = Priority.Last });
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning($"Could not watch BuildingEntity.Start; name_ref keys of buildings whose id a mod changed will be their new id. {e}");
             }
         }
 

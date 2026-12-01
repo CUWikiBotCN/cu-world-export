@@ -198,13 +198,9 @@ namespace CuWorldExport
             Mark("force_leg_ik");
 
             var dumpFields = cfg.IncludeComponentFields.Value;
+            ctx.Names = new LocalizedNames(ctx);
             var worldJson = ws.WorldJson(ctx, dumpFields);
             worldJson["multiplayer"] = multiplayer != null ? Compat.TogetherCompat.ToJson(multiplayer) : null;
-            if (multiplayer != null && multiplayer.Anonymized)
-            {
-                multiplayer.ReplaceNames(worldJson);
-            }
-            sink.AddJson("world.json", worldJson);
             if (multiplayer?.Role == "client")
             {
                 sink.AddJson("sync.json", Compat.TogetherSync.ClientJson(multiplayer));
@@ -253,6 +249,15 @@ namespace CuWorldExport
             var walker = new ObjectWalker(ctx, ws, dumpFields, multiplayer);
             walker.Walk();
             Mark("object_walk");
+
+            // world.json waits for the walk, which collects the names the objects refer to.
+            ctx.Names.AddFluids(fluid, mods);
+            worldJson["names"] = ctx.Names.ToJson();
+            if (multiplayer != null && multiplayer.Anonymized)
+            {
+                multiplayer.ReplaceNames(worldJson);
+            }
+            sink.AddJson("world.json", worldJson);
             // Serialising the objects took about 2 s; it runs on the worker thread later.
             ctx.Deferred.Add(() =>
             {

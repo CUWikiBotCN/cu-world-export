@@ -439,6 +439,7 @@ namespace CuWorldExport
                     ["index"] = w.biomeDepth,
                     ["title"] = title,
                     ["override"] = w.biomeOverride.ToString(),
+                    ["title_ref"] = ctx.Names.OtherRefIfShown("layertitle" + (w.biomeDepth + 1), title),
                 },
                 ["run"] = new JObject
                 {

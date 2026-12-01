@@ -19,6 +19,7 @@ namespace CuWorldExport
         internal readonly Dictionary<string, long> Timings = new Dictionary<string, long>();
         internal HashSet<int> ForcedIk = new HashSet<int>();
         internal Compat.MultiplayerState Multiplayer;
+        internal LocalizedNames Names;
         internal readonly Dictionary<string, long> Stats = new Dictionary<string, long>();
 
         // Sink writes of data already captured in the snapshot frame. They run on a worker

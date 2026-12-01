@@ -106,7 +106,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
 
 | Key | Content |
 |---|---|
-| `layer` | `{"index": biomeDepth, "title": biomeTitles[biomeDepth], "override": "None" \| "Tutorial" \| "Debug"}` |
+| `layer` | `{"index": biomeDepth, "title": biomeTitles[biomeDepth], "override": "None" \| "Tutorial" \| "Debug", "title_ref"}`; `title_ref` (from 0.3.3) is `{"ns": "other", "key": "layertitle<index + 1>"}` when `title` is the text of that key, otherwise `null` (for example a title replaced by a mod). The tutorial scene announces `layertitletutorial` on screen, but `title` and `title_ref` still describe `biomeTitles` |
 | `run` | `isMercRun`, `unchippedMode`, `lineOfSight`, `totalTraveled`, `endlessLoops`, `runSettings` (object) |
 | `size` | `width`, `height`, `chunk_width`, `chunk_height`, `chunk_size`, `half_width`, `half_height` |
 | `modifiers` | Active layer modifiers: `[{"index", "type", "fields"}]` |
@@ -122,6 +122,7 @@ A sorting reference is `{"layer": "<name>", "layer_id": <int>, "layer_value": <i
 | `fields` | `{"WorldGeneration": {...}, "FluidManager": {...}}` generic field dumps (see objects) |
 | `render` | From exporter 0.2.0: rendering state, see below |
 | `multiplayer` | From exporter 0.3.0: multiplayer session state, see below; `null` when Casualties Together is not installed or is switched off |
+| `names` | From exporter 0.3.3: the names the game shows for the entities and world liquids in this export, see below; `null` when the game had no language loaded |
 
 #### render
 
@@ -353,6 +354,7 @@ One line per GameObject. The exporter walks all root objects of the active scene
 - `chunk` is the chunk under the object position, or `null` outside the world; `chunk_active` is then `null` too. `chunk_active` is true when that chunk's renderer was enabled. Only active chunks run physics, AI and IK, so positions in inactive chunks can be unsettled.
 - `in_container` is the object id of the nearest ancestor with a `Container` component.
 - `player` (from 0.3.0, multiplayer only) is set on the root object of each player's character: `{"index": <world.json multiplayer index>, "local": <bool>}`.
+- `name_ref` (from 0.3.3) is set on objects with an `Item` or `BuildingEntity` component: `{"ns", "key"}` pointing into `world.json` `names.entries`, with the language key the game used for the name: the item id, or the building id the building had when it started. The key is not the object name; for example the object `HeatButton` has `{"ns": "buildings", "key": "lifepodbuttonheat"}`, and Casualties Together renames network copies to `SyncInfo(...)` without changing the key. The building key can differ from the building's current `id`: Casualties Together changes some ids after the name was looked up, for example every trader starts as `trader` (shown as "Survivor") and becomes `trader1`, `trader2` or `trader3`. Then `name_ref` also has `id` with the current id; consumers that group by type should use `id` when present, not the key. `text` is added when this instance shows other text than the entry: a label the player wrote on an item, or a building name a mod changed. It applies to this instance only. Objects with an empty id have no `name_ref`.
 - `net_synced: true` (from 0.3.0, multiplayer only) marks objects that Together synchronises over the network. In a client export these are copies of the host's objects; world objects without it are left over from the client's own generation.
 - `inactive_by` (from 0.3.0) names a mod that switched the object off although the game would keep it active. A consumer that draws the layer as the game holds it should treat these objects as active; their children keep their own `active_self`. New values can appear; treat an unknown value the same way. Casualties Together uses several mechanisms, and the area each keeps awake depends on the Together version and its settings:
   - `casualties_together:chunk_sleep`: items and buildings far from the players. Up to Together 5.5.5 that is outside the 3×3 chunks around each player; from 5.5.6, with its `CpuAdv` setting on (the default), outside the camera view of each player plus 8 units, 60 units for enemies and hazards.
@@ -473,6 +475,33 @@ From exporter 0.2.0 each entry also has `wrap_u`, `wrap_v` (the wrap mode per ax
 `{"counts": {"<reason>": <int>}, "samples": {"<reason>": ["<path>", ...]}, "errors": [{"path", "component", "message"}], "error_count": <int>}`
 
 Reasons have the form `component-type-only:<type>` for components that are listed by type name only. `errors` keeps the first 500 errors; `error_count` is the total.
+
+#### names
+
+```json
+{
+  "language": "zh-CN", "language_name": "简体中文", "language_version": "1.0.2",
+  "entries": {
+    "main": {"bandage": {"text": "绷带"}, "mymoditem": {"text": "My mod item", "from": "mod"}},
+    "buildings": {"lifepodbuttonheat": {"text": "温度开关"}, "KMPSR_Lifepod": {"text": "KMPSR_Lifepod", "missing": true}},
+    "other": {"redsludge": {"text": "猩红垢泥"}, "layertitle1": {"text": "砾石荒原"}}
+  },
+  "fluids": {
+    "7": {"ns": "other", "key": "redsludge"},
+    "8": {"ns": null, "key": null, "text": "Glowing goo", "mod": "mylake"}
+  }
+}
+```
+
+The game looks every name up with `Locale.GetString(key, type)`; its sections are the namespaces `main` (items), `buildings` (buildings and creatures), `moodles` and `other`. `name_ref` in `objects.jsonl`, `layer.title_ref` and `fluids` point into `entries` with a namespace and a key. Match both exactly; keys keep their case and can contain `/`. The same key can exist in several namespaces with different text.
+
+- `language` is `Locale.currentLangName`: the file name of the language in the game's `Lang` folder, for example `EN` or `zh-CN`. `language_name` and `language_version` come from that file. The game does not fall back to another language: a key that the language lacks shows as the key itself.
+- `entries` holds only keys this export refers to. `text` is what the game shows for the key, line breaks and rich text tags included. For items it is `ItemInfo.fullName`, which mods such as CUCoreLib may have set; otherwise the result of `Locale.GetString`, with any mod patches on it.
+- `from: "mod"`: the language has no text for the key, or other text than shown, and a mod supplied the text. Its language is unknown. Mods that merge their own language files into the game's (CUCoreLib can) are not told apart from the game's text.
+- `missing: true`: nothing supplied text, so the game shows the key itself and `text` equals the key. Only this flag means missing; text such as `???` is real text.
+- `fluids` is keyed by the fluid value in `fluid.u8.bin` and lists the values present in this layer. For each value the exporter asks the game for the name at one cell holding it (`FluidManager.LiquidName`). The game's own liquids 1 to 7 get the key from the exporter, because the game has them only inside that method: 1 `water`, 2 `lumalgae`, 3 `oil`, 4 `sap`, 5 `dirtywater`, 6 `magma`, 7 `redsludge`, all in `other`. Any other value, or a vanilla value whose shown name differs from its key's text, has `ns` and `key` `null`, `text`, and, for CUCoreLib liquids, `mod` with the id from `mods.json` `liquid_tiles`. These are the names of liquids in the world; `fluid_ids` gives the ids of the liquids collected from them, which have their own names.
+- The orange layer prefix that some layer modifiers add to the title on arrival is cleared by the game after it is shown and is not exported.
+- Names of collected liquids, whether the player recognised an item (unrecognised items show a generic name such as `unknownmedical`), block names and descriptions are not exported yet.
 
 ## Versioning
 

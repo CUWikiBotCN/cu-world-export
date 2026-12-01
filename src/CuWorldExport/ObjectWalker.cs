@@ -118,6 +118,7 @@ namespace CuWorldExport
 
             var components = new JArray();
             int? ownContainer = null;
+            JObject nameRef = null;
             foreach (var c in go.GetComponents<Component>())
             {
                 if (c == null)
@@ -129,11 +130,19 @@ namespace CuWorldExport
                 {
                     continue;
                 }
+                if (nameRef == null)
+                {
+                    nameRef = NameRef(c, path);
+                }
                 if (c is Container)
                 {
                     ownContainer = id;
                 }
                 components.Add(DescribeComponent(c, path));
+            }
+            if (nameRef != null)
+            {
+                o["name_ref"] = nameRef;
             }
             o["components"] = components;
             _objects.Add(o);
@@ -143,6 +152,26 @@ namespace CuWorldExport
             {
                 Visit(t.GetChild(i), t, path, category, childContainer);
             }
+        }
+
+        private JObject NameRef(Component c, string path)
+        {
+            try
+            {
+                if (c is Item item)
+                {
+                    return _ctx.Names.ItemRef(item);
+                }
+                if (c is BuildingEntity building)
+                {
+                    return _ctx.Names.BuildingRef(building);
+                }
+            }
+            catch (Exception e)
+            {
+                _ctx.Error(path, "name_ref", e);
+            }
+            return null;
         }
 
         private JObject DescribeComponent(Component c, string path)
