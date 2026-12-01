@@ -258,7 +258,9 @@ Written only by a multiplayer client (`world.json` `multiplayer.role` is `client
   "tiles": {
     "log": "installed",
     "region_now": {"x": 4, "y": 10, "w": 8, "h": 8},
-    "checked_seconds_ago": [[null, 12.3, ...], ...]
+    "checked_seconds_ago": [[null, 12.3, ...], ...],
+    "map_sync": {"version": "0.1.0", "state": "running", "regions_requested": 40, "chunks_received": 380,
+                 "confirmed_seconds_ago": [[null, 30.4, ...], ...], "lookups_missing": []}
   },
   "fluid": {"regions": [{"player": 2, "chunks": {"x": 5, "y": 12, "w": 3, "h": 3}}]}
 }
@@ -266,7 +268,8 @@ Written only by a multiplayer client (`world.json` `multiplayer.role` is `client
 
 - The world is divided into `grid` sync chunks of `sync_chunk_tiles` × `sync_chunk_tiles` blocks. Sync chunk `(cx, cy)` covers blocks `cx * 32` to `cx * 32 + 31` in x, and the same in y. Regions are given in sync chunks.
 - Blocks: about once a second the client sends the hashes of the sync chunks in a region around its player, and the host sends back the blocks of each chunk that differs. `checked_seconds_ago[cx][cy]` is the time from the last such check to the export, or `null` when the chunk was not checked on this layer. Changes the host made after the check are not included.
-- `log` is `installed` when the exporter recorded the checks. Otherwise (`missing`: the Together method was not found; `failed: ...`: recording stopped after an error) `checked_seconds_ago` is `null`, and only `region_now` is known.
+- `map_sync` (from 0.3.2) is present when the helper `CuWorldExport.MapSync` is installed, otherwise `null`. The helper asks the host about regions away from the player in the background. Each region is sent twice, and every request carries one deliberately wrong hash so the host always answers with that chunk, which shows the request arrived. After the second request a chunk counts as confirmed: the host either sent its copy or found it equal. A correction lost in both requests still looks like a match. `confirmed_seconds_ago` uses the same layout as `checked_seconds_ago` and is `null` when the helper is off. `state` is `off`, `waiting`, `running`, `idle` (everything confirmed recently), `stopped: <reason>` or `failed: <error>`. `checked_seconds_ago` includes these confirmations: per chunk it is the more recent of the two.
+- `log` is `installed` when the exporter recorded the checks. Otherwise (`missing`: the Together method was not found; `failed: ...`: recording stopped after an error) `checked_seconds_ago` holds only the helper's confirmations, or is `null` without them, and `region_now` is still known.
 - `region_now` is the region the client checks at the time of the export. The exporter computes it the way Together does.
 - Liquids: the host sends the liquid around every player except the host's own player to all clients, one sync chunk at a time. `fluid.regions` lists these regions at the time of the export; the client simulates liquid everywhere else itself. The host also sends the chunk below a player who stands outside liquid; it is not listed.
 

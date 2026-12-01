@@ -122,25 +122,46 @@ namespace CuWorldExport.Compat
             return new Vector2Int(Mathf.Clamp(bx / ChunkTiles, 0, Dimension - 1), Mathf.Clamp(by / ChunkTiles, 0, Dimension - 1));
         }
 
-        internal static JToken CheckedSecondsAgo()
+        internal static float[,] LastChecked => State == "installed" ? _lastChecked : null;
+
+        // Columns of seconds since each time, null for NaN (never); null without times.
+        internal static JToken SecondsAgo(float[,] times)
         {
-            if (State != "installed")
+            if (times == null)
             {
                 return JValue.CreateNull();
             }
             var now = Time.realtimeSinceStartup;
             var columns = new JArray();
-            for (var x = 0; x < Dimension; x++)
+            for (var x = 0; x < times.GetLength(0); x++)
             {
                 var column = new JArray();
-                for (var y = 0; y < Dimension; y++)
+                for (var y = 0; y < times.GetLength(1); y++)
                 {
-                    var t = _lastChecked[x, y];
+                    var t = times[x, y];
                     column.Add(float.IsNaN(t) ? JValue.CreateNull() : (JToken)Math.Round(now - t, 1));
                 }
                 columns.Add(column);
             }
             return columns;
+        }
+
+        // The later of two times per chunk; NaN counts as never.
+        internal static float[,] Latest(float[,] a, float[,] b)
+        {
+            if (a == null || b == null)
+            {
+                return a ?? b;
+            }
+            var latest = new float[Dimension, Dimension];
+            for (var x = 0; x < Dimension; x++)
+            {
+                for (var y = 0; y < Dimension; y++)
+                {
+                    latest[x, y] = float.IsNaN(a[x, y]) ? b[x, y] : float.IsNaN(b[x, y]) ? a[x, y] : Math.Max(a[x, y], b[x, y]);
+                }
+            }
+            return latest;
         }
     }
 
@@ -153,6 +174,11 @@ namespace CuWorldExport.Compat
         internal static JObject ClientJson(MultiplayerState state)
         {
             var region = TogetherTileSyncLog.RegionAround(TogetherTileSyncLog.SyncPosition());
+            var mapSync = MapSyncCompat.Read();
+            var dimension = TogetherTileSyncLog.Dimension;
+            var confirmed = mapSync?.ConfirmedAt != null && mapSync.ConfirmedAt.GetLength(0) == dimension && mapSync.ConfirmedAt.GetLength(1) == dimension
+                ? mapSync.ConfirmedAt
+                : null;
             var fluid = new JArray();
             foreach (var p in state.Players)
             {
@@ -178,7 +204,8 @@ namespace CuWorldExport.Compat
                 {
                     ["log"] = TogetherTileSyncLog.State,
                     ["region_now"] = Rect(region.x, region.y, region.width, region.height),
-                    ["checked_seconds_ago"] = TogetherTileSyncLog.CheckedSecondsAgo(),
+                    ["checked_seconds_ago"] = TogetherTileSyncLog.SecondsAgo(TogetherTileSyncLog.Latest(TogetherTileSyncLog.LastChecked, confirmed)),
+                    ["map_sync"] = mapSync != null ? MapSyncCompat.ToJson(mapSync, TogetherTileSyncLog.SecondsAgo(confirmed)) : null,
                 },
                 ["fluid"] = new JObject { ["regions"] = fluid },
             };

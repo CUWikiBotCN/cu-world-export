@@ -97,6 +97,15 @@ start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -
 - 5.5.5 会跳过视野外的 `IKHandle.Update`，导致 0.3.0 的主机导出里强制计算的腿全部缩成一个点；0.3.1 不再调用这个方法。
 - Together 升级包自带的 `patchers\CT_AutoUpdateApplier.dll` 是自动更新程序，测试环境不安装。
 
+## 客户端地图同步助手（CuWorldExport.MapSync）
+
+- 默认关闭。测试时在游戏启动前写好 `<GAME>\BepInEx\config\cu.worldexport.mapsync.cfg`，`[MapSync]` 下 `Enabled = true`；它只在启动时读取。两个实例共用这个配置，主机上它什么都不做。
+- 它在客户端上按区域（8×8 个同步块）向主机请求核对，每个区域发两遍，每遍带一个故意写错的校验值作为探针。日志里有 `Map sync is on`；停下时有一条 `Map sync stopped` 警告。
+- 客户端导出的 `sync.json` 里 `tiles.map_sync` 记录状态、请求数、收到的块数和每块的确认时间；`checked_seconds_ago` 已合并它的确认。
+- 主机日志里不应出现 `SUS: ChunksHash` 警告。
+- CUCoreLib 也给 Together 的收块函数挂了前缀：它自己读消息、写入方块并调用 `UpdateChunkClosest`，然后跳过原函数。助手的前缀因此必须最先运行（第十七、十八轮就是因为晚于它而认不出收到的块）。可以用 `MapSyncState.ReceiverCalls`（收块函数调用数）和 `ChunksReceived`（记下的块数）判断：前者增长而后者不变，就是这个问题。
+- 第十九轮（客户端在地层生成后加入，原地不动）：第 3 分钟确认 1010/1024 块，第 10 分钟 1016 块，确认的块和主机逐块一致；大量收块的第一分钟帧率有一次掉到 67。
+
 ## 联机导出要检查什么
 
 - `world.json` 的 `multiplayer`：`role`、玩家数量和编号、每个玩家的 `object` 能在 `objects.jsonl` 里找到。
