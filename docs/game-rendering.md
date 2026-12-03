@@ -1,106 +1,106 @@
-# How the game draws a frame
+# 如何按游戏画面渲染一层地图
 
-Created: 2026-11-29.
+创建于 2026-11-29。
 
-Notes for anyone who renders `.cuwe.zip` exports and wants the result to look like the game. They describe Casualties Unknown 1.0.2 (Unity 2022.3.62f3, URP 14 with the 2D renderer). The findings come from the game's project settings and assets, the disassembled fragment programs of its shaders, and in-game screenshots compared pixel by pixel with renders of the same view (2026-11-28 to 2026-11-29). Sections marked **open** are not resolved.
+要把 `.cuwe.zip` 画得接近游戏，需要还原相机、光照和后处理。本页适用于《Casualties Unknown》1.0.2（Unity 2022.3.62f3，URP 14 的 2D 渲染器）。依据包括项目设置、游戏资源、反汇编后的片元着色程序，以及 2026-11-28 至 2026-11-29 对同一视野的实机截图和渲染图所作的像素对照。标为 **open** 的问题尚无定论。
 
-## Camera and resolution
+## 相机与分辨率
 
-- `PixelPerfectCamera` is on by default (game setting `pixelate`): assets at 8 pixels per unit, reference resolution 562 × 316, grid snapping *Upscale Render Texture*. The scene is drawn at 8 px per unit and scaled up by an integer factor. At 1920 × 1080 the factor is 3: the game renders 640 × 360 pixels, the view is 80 × 45 units, and the orthographic size is 22.5. Screenshots show the 3 × 3 pixel blocks.
-- A map at 8 px per unit therefore has the game's own scene resolution.
-- With `pixelate` off (the case on the machine used for the checks), the scene is drawn at window resolution. The orthographic size stays 22.5, so at 1080p sprites are point-sampled to 3 × 3 pixel blocks while lights, volumes and post-processing are smooth at full resolution. Downscaling a screenshot by 3 still gives an image that lines up with an 8 px per unit render.
-- Post-processing and the full-screen passes run at window resolution (film grain varies inside the 3 × 3 blocks).
-- The camera centre is kept within ±(half width − 40) of the layer centre.
+- 游戏默认开启 `PixelPerfectCamera`（设置项 `pixelate`）。资源每单位 8 像素，参考分辨率为 562 × 316，网格对齐模式为 *Upscale Render Texture*。游戏先按每单位 8 像素绘制，再按整数倍放大。例如 1920 × 1080 下放大 3 倍。内部画面为 640 × 360 像素，视野为 80 × 45 个单位，正交相机大小为 22.5。截图上能看到 3 × 3 的像素块。
+- 整层地图按每单位 8 像素绘制，即可保留游戏场景原本的分辨率。
+- 对照机器关闭了 `pixelate`，游戏直接按窗口分辨率绘图。正交相机大小仍为 22.5。1080p 下，精灵通过点采样显示为 3 × 3 像素块，光照、体积效果和后处理则保留全分辨率。把截图缩小到三分之一后，仍能与每单位 8 像素的地图对齐。
+- 后处理和全屏处理按窗口分辨率运行，因此同一 3 × 3 像素块内的胶片颗粒也会变化。
+- 相机中心相对层中心的横向位置限制在 ±（层宽的一半 − 40）以内。
 
-## Colour space and blending
+## 颜色空间与混合
 
-- The project uses linear colour space. Textures marked sRGB are decoded when sampled, renderer colours (`SpriteRenderer.color`) are converted to linear, and alpha blending happens in linear colour. Blending in sRGB instead makes faint overlays on dark ground far too dim (half white over black is sRGB 188, not 128).
-- The camera and the URP asset have HDR on (`m_HDR`, `m_SupportsHDR`), so values above 1 reach bloom and grading.
+- 游戏在线性颜色空间中计算。采样时解码标记为 sRGB 的纹理，将渲染器颜色（`SpriteRenderer.color`）转换到线性空间，再按 alpha 混合。黑底上叠加 50% 透明度的白色，结果应为 sRGB 188。若直接在 sRGB 空间混合则只有 128，暗地面上的淡色叠层会过暗。
+- 相机和 URP 资源均开启 HDR（`m_HDR`、`m_SupportsHDR`），超过 1 的亮度仍会传给泛光和调色阶段。
 
-## 2D lights
+## 2D 光照
 
-All lights in the exports are point or global `Light2D`s with blend style 0 (Multiply), additive overlap, no cookies and no shadows.
+常见的 `Light2D` 为点光源或全局光，使用混合样式 0（Multiply），重叠处相加，不投影。实测的普通光源不使用光照纹理（cookie），第 9 层的特殊光源另见下文。
 
-- **Colour**: URP uploads `intensity × color.a × color` with `SetGlobalColor`. Global shader colours are not converted to linear, so the inspector values act as linear values. Converting them makes lights about 3 times too dark at intensity 0.4.
-- **Attenuation**: `saturate((1 − d / outer) / (1 − inner / outer))`, times the spot term for cones under 360° (the cone points along the light's local up axis), then looked up in `FalloffLookupTexture` (x: attenuation, y: `falloffIntensity`).
-- **The falloff texture is sRGB** (`sRGBTexture: 1` in URP's package and in the game), so every lookup is decoded to linear. With falloff 0.5 the light at half the radius is 0.21 of full, not 0.5. A render that skips the decode lights far too much.
-- **Lit sprites**: `colour × light` for Multiply. Unlit materials ignore lights.
-- **Light volumes** (`volumeIntensityEnabled`): URP adds `volumeIntensity × light colour × attenuation` to the camera image (blend One One) after the batch of the highest sorting layer the light applies to.
-- Checked against a screenshot of the layer 0 spawn: the light recovered from the screenshot (inverse grading divided by sprite colour) matches this model with a median ratio of 0.85; the alternatives (no decode, or converted colours) are off by factors of 2 to 3.
+- URP 通过 `SetGlobalColor` 上传 `intensity × color.a × color`。全局着色器颜色按面板数值直接作为线性值。如果在上传前再转一次线性，强度 0.4 时亮度会降到正确值的约三分之一。
+- 衰减先按 `saturate((1 − d / outer) / (1 − inner / outer))` 计算。小于 360° 的锥形灯还要乘聚光项，方向沿灯的局部上轴。再查 `FalloffLookupTexture`，横坐标是衰减，纵坐标是 `falloffIntensity`。
+- 衰减查找纹理在 URP 包和游戏中都标为 `sRGBTexture: 1`。每次查表都要将 sRGB 解码为线性值。衰减设置为 0.5 时，半径中点的亮度约为满值的 0.21。跳过解码会得到约 0.5。
+- 受光精灵在 Multiply 模式下使用 `colour × light`，不受光材质忽略灯光。
+- 启用体积光（`volumeIntensityEnabled`）时，URP 绘完该光源影响的最高排序层批次后，将 `volumeIntensity × light colour × attenuation` 叠加到相机画面，混合因子为 One One。
+- 在第 0 层出生点截图上，先逆向还原调色，再除以精灵颜色，可估算光照。实测与上述模型的比值中位数为 0.85。跳过 sRGB 解码或转换灯光颜色会产生 2 至 3 倍的偏差。
 
-## Backgrounds
+## 区块背景
 
-- Each chunk has a `ChunkBack` sprite renderer, tiled over the chunk, colour 0.5 grey (0.2 with the game setting `darkerbackground`). Some layers stack a second one: layer 8 adds an unlit `ventsBackgroundGlow` (sorting order −9998) over the lit `ventsBackground`. `chunks.json` only describes the first renderer; the objects of category `terrain` named `ChunkBack` have all of them.
-- The layer 8 glow texture puts the cracks in its alpha channel (median alpha 2/255, a faint orange fringe, near-white cores). It is drawn as a normal unlit sprite: colour × 0.5, alpha blended in linear colour. A renderer that tiles sprites must keep partial alpha intact; compositing a tile onto a transparent image with itself as the mask multiplies colour by alpha and squares the alpha, which made the cracks about 3.7 times too dark.
+- 每个区块都有名为 `ChunkBack` 的精灵渲染器，按区块平铺。默认着色为 0.5 灰，开启 `darkerbackground` 后为 0.2。某些层叠加第二层背景，例如第 8 层受光的 `ventsBackground` 上方还有不受光的 `ventsBackgroundGlow`，排序值为 −9998。`chunks.json` 只记录第一层，要读取全部渲染器，请查找 `terrain` 类别中名为 `ChunkBack` 的对象。
+- 第 8 层发光裂纹的形状保存在 alpha 通道，alpha 中位数为 2/255，边缘淡橙、中心近白。它按不受光精灵绘制，颜色乘 0.5，再在线性空间中按 alpha 混合。平铺时须保留半透明像素。若把瓦片贴到透明图像时又用自身作蒙版，颜色会多乘一次 alpha，alpha 自身则变成平方，实测裂纹比游戏暗约 3.7 倍。
 
-## Liquids
+## 液体
 
-`FluidManager.RenderFluids` draws one particle per liquid cell (only `1 ≤ x < width − 2`, `1 ≤ y < height − 2`):
+`FluidManager.RenderFluids` 为每个有液体的格子绘制一个粒子，绘制范围限于 `1 ≤ x < width − 2`、`1 ≤ y < height − 2`。
 
-- Full cells: 1.25 × 1.25 units, centred, so neighbours overlap by 0.125 units on each side.
-- Surface cells (no liquid above and at least one side open): 1.25 × 0.625 units, moved down 0.3125. A flat surface's middle cells have liquid on both sides and stay full.
-- Particles are drawn in x-then-y order with alpha blending.
+- 满格粒子居中，大小为 1.25 × 1.25 个单位，邻格粒子在每侧各重叠 0.125 个单位。
+- 上方无液体且至少一侧为空时，液面粒子大小为 1.25 × 0.625，中心下移 0.3125。平坦液面中间的格子两侧都有液体，仍按满格绘制。
+- 先按 x 再按 y 遍历粒子，使用 alpha 混合。
 
-The particle materials are shader graphs:
+各液体使用 Shader Graph 材质。
 
-| Liquid | Look |
+| 液体 | 绘制方法 |
 |---|---|
-| Groundwater, dirty water, sap, oil, algae | A texture sampled in screen space, displaced per particle by two layers of value noise that move with time; alpha from the texture's blue channel and the 10 × 10 `LIQUIDCIRCLE` mask, so overlaps are denser and particle corners fainter. The colour is multiplied by the particle's start colour. Algae adds bright green Voronoi dots, one cell per unit in world space |
-| Groundwater | Blends 50 % of the camera sorting layer texture (the image after the Default layer, `m_CameraSortingLayersTextureBound: 0`), sampled at `(x + 0.15 r, 1.1 − y + 0.15 g)` in screen uv with `r`, `g` from the water texture: the screen mirrored about the line 55 % up from the bottom. It depends on the camera |
-| Magma | World-space texture displaced by Perlin noise, multiplied by the larger of the 2D light and an emission map, opaque, no mask |
-| Red sludge | World-space texture, opaque |
+| 地下水、脏水、树液、油、发光藻 | 在屏幕空间采样纹理。每个粒子的采样位置受两层随时间移动的值噪声扰动。透明度取自纹理蓝色通道和 10 × 10 的 `LIQUIDCIRCLE` 蒙版，重叠处较浓，粒子边角较淡。颜色乘以粒子的起始颜色。发光藻另加亮绿色 Voronoi 斑点，世界空间每个单位一个单元 |
+| 地下水 | 混入 50% 的相机排序层纹理，即 Default 层绘完时的画面（`m_CameraSortingLayersTextureBound: 0`）。按屏幕 UV 坐标 `(x + 0.15 r, 1.1 − y + 0.15 g)` 采样，`r` 和 `g` 取自水纹理。相当于沿距屏幕底部 55% 高度的水平线镜像画面，结果随相机而变 |
+| 岩浆 | 在世界空间采样纹理，按 Perlin 噪声扰动。取 2D 光照与自发光贴图中较大的值乘到纹理上。完全不透明，不用蒙版 |
+| 红色污泥 | 在世界空间采样纹理，完全不透明 |
 
-Exports keep liquids where the game stopped simulating them; liquid near the camera keeps flowing in game, so a renderer may want to settle the grid first (port of `FluidManager.SimulationStep`).
+导出保留游戏停止模拟时的液体分布。游戏中相机附近的液体会继续流动。要画出静置后的形状，可移植 `FluidManager.SimulationStep`，先模拟网格再绘图。
 
-## Post-processing
+## 后处理
 
-- One global `Volume` (`ProcessVolume`). Its `sharedProfile` stays the tutorial profile; `WorldGeneration.UpdateBiomePostProcess` sets `volume.profile` (the instance that takes effect) to `biomeProfiles[biomeDepth]` (layers 0–1 Gravel, 2 Sand, 3 Wasteland, 4 Jungle, 5 Ice, 6 Fungus, 7 Crystal, 8 Hot, 9 WWMR, 10 Ascent) or the tutorial profile.
-- Colour grading is LDR (`m_ColorGradingMode: 0`): a 32³ LUT built by `LutBuilderLdr`, indexed with linear colour after post exposure and a clamp to [0, 1].
-- Bloom (game setting `bloom`, on by default): profiles use threshold 0.975, intensity 8, scatter 0.7, clamp 1.2 (one profile has intensity 12, another threshold 1.2). It runs at window resolution with at most 6 mips, so its radius in world units shrinks on larger screens.
-- Film grain (game setting `filmgrain`) and lens dirt are screen effects.
+- 场景有一个全局 `Volume`（`ProcessVolume`）。`sharedProfile` 始终指向教程配置。`WorldGeneration.UpdateBiomePostProcess` 将实际生效的 `volume.profile` 设为 `biomeProfiles[biomeDepth]`，或在教程中使用教程配置。第 0–1 层为 Gravel，2 为 Sand，3 为 Wasteland，4 为 Jungle，5 为 Ice，6 为 Fungus，7 为 Crystal，8 为 Hot，9 为 WWMR，10 为 Ascent。
+- 调色使用 LDR（`m_ColorGradingMode: 0`）。`LutBuilderLdr` 生成 32³ 的查找表。应用后曝光后，把线性颜色限制在 [0, 1] 内，再用它查表。
+- 泛光（`bloom`）默认开启。常见配置为阈值 0.975、强度 8、散射 0.7、上限 1.2。有一份配置强度为 12，另一份阈值为 1.2。泛光按窗口分辨率运行，最多用 6 级 mip，因此屏幕越大，泛光覆盖的世界半径越小。
+- 胶片颗粒（`filmgrain`）和镜头污渍是屏幕空间效果。
 
-## Overlays and special lights
+## 覆盖层与特殊光照
 
-- Fog (`FogShader`), rain (`RainShader`) and the blue heart's pulse ring (`BlueHeartPulseShader`, a 1000-unit square under `DOSPAWN` on layers 9 and 10 whose alpha is a ring around a moving radius) are sprite renderers that cover the whole layer and follow the view or time. Drawn as plain sprites they hide everything (layer 5 has fog at alpha 0.88); a map should skip them.
-- The Observer (the snail, `Observer`, sorting layer `Top`) follows the camera at `60 − biomeDepth` units (47.5 on layer 7) with alpha `clamp(1 − (d − 10) × 0.04, 0.1, 1)`, so it is normally off screen and faint and does not affect play. Only in an `immortalsnail` run does it chase the character at full alpha. A map can leave it out outside such runs.
-- Layer 9 lights the terrain with `WWMRLight`, a sprite light (cookie `wwmrLightmap`, 700 × 700 px at 2 px per unit, intensity 1.25) that `WWMRLight.Update` moves to 0.74 times the camera position. It has no fixed place on the map. The layer 9 profile also enables chromatic aberration and vignette.
+- 雾（`FogShader`）、雨（`RainShader`）和蓝心脉冲环（`BlueHeartPulseShader`）覆盖整层，随视野或时间变化。脉冲环在第 9、10 层的 `DOSPAWN` 下，是边长 1000 单位的正方形，alpha 在不断变化的半径处形成圆环。整层地图应跳过这些精灵。按普通精灵绘制会遮住整幅图，例如第 5 层雾的 alpha 为 0.88。
+- 观察者（蜗牛，`Observer`，排序层 `Top`）跟随相机，目标距离通常为 `60 − biomeDepth` 个单位，第 7 层单独设为 47.5。alpha 为 `clamp(1 − (d − 10) × 0.04, 0.1, 1)`，通常处在屏外、颜色很淡，也不影响游玩。只有启用 `immortalsnail` 的一局里，它才会以完全不透明的状态追逐角色。其他情况下地图可以省略它。
+- 第 9 层用 `WWMRLight` 照亮地形。精灵光源使用 `wwmrLightmap` 作为 cookie，大小为 700 × 700 像素，每单位 2 像素，强度 1.25。`WWMRLight.Update` 将其移到相机坐标的 0.74 倍处，因此它在地图上没有固定位置。第 9 层还启用了色差和暗角。
 
-## Full-screen passes
+## 全屏处理
 
-`Renderer2D` has four `FullScreenPassRendererFeature`s after post-processing (injection point 600): `BonusScreenPass` (blur, hunger, droplets), `DamagePass` (blood loss, eye damage, radiation), `EffectsPass` (shader `ScreenPass`) and `AberPass` (aberration, distortion). `PlayerCamera.HandleScreenShaders` sets their parameters every frame from the character's state; for a healthy, rested character outside fog they are mostly neutral.
+`Renderer2D` 在后处理之后（注入点 600）执行四个 `FullScreenPassRendererFeature`。`BonusScreenPass` 处理模糊、饥饿和水滴，`DamagePass` 处理失血、眼部损伤和辐射，`EffectsPass` 使用 `ScreenPass` 着色器，`AberPass` 处理色差和扭曲。`PlayerCamera.HandleScreenShaders` 每帧按角色状态设置参数。角色健康、休息充足且不在雾中时，大部分参数接近中性值。
 
-`ScreenPass` ends with:
+`ScreenPass` 在最后依次执行四步。
 
-1. `c = saturate(c × _BrightMult)` (on layer 0, `_BrightMult` rises from 0 to 1 within about 7.5 s after the layer finished generating);
-2. `c = lerp(c, sqrt(c), _NightVisAmount)`;
-3. **posterize**: `c = floor(c × _PosterizeSteps) / _PosterizeSteps`, with `_PosterizeSteps` 124 (800 for character type 1);
-4. `c = lerp(c, sqrt(c), _Brightness)`, `_Brightness` being the game setting `brightness`.
+1. `c = saturate(c × _BrightMult)`。第 0 层生成后，`_BrightMult` 约在 7.5 秒内从 0 升至 1。
+2. `c = lerp(c, sqrt(c), _NightVisAmount)`。
+3. 按下式将颜色量化为离散色阶。`c = floor(c × _PosterizeSteps) / _PosterizeSteps`，`_PosterizeSteps` 通常为 124，类型 1 的角色为 800。
+4. `c = lerp(c, sqrt(c), _Brightness)`，其中 `_Brightness` 取自游戏的 `brightness` 设置。
 
-The posterize gives dark areas their look: only the sRGB codes of the 1/124 levels appear (0, 22, 34, 43, 50, 56, …), dim greys that grade to blue lose red and green entirely, and light volumes end in a hard edge where they fall below 1/124 (the lifepod light, radius 35, stops at about 24 to 26 units). Earlier in the pass there is a sharpen at screen resolution (amount 0.4 at full stamina), a white balance driven by body temperature, saturation driven by blood and stimulants, and other state effects.
+暗部只出现 1/124 各级对应的 sRGB 值（0、22、34、43、50、56……）。偏蓝的暗灰可能完全失去红、绿分量。体积光降到 1/124 以下时出现硬边，例如救生舱灯半径为 35，画面上约在 24 至 26 单位处截止。在此之前还会按屏幕分辨率锐化（体力满时强度 0.4）、按体温调整白平衡、按血量和兴奋剂调整饱和度，并应用其他身体状态效果。
 
-## Game settings and state that change the picture
+## 影响画面的设置与状态
 
-| Setting or state | Default | Effect |
+| 设置或状态 | 默认值 | 对画面的影响 |
 |---|---|---|
-| `pixelate` | on | Pixel-perfect upscale (see Camera) |
-| resolution, full screen | — | Upscale factor, view size, bloom radius |
-| `bloom` | on | Bloom |
-| `filmgrain` | 1 | Film grain strength |
-| `brightness` | 0 | Square-root brightening after the posterize |
-| `darkerbackground` | off | Background colour 0.5 or 0.2 |
-| run setting `ambientlight` | none | Global light |
-| character type | — | Type 1: 800 posterize levels, night vision 0.2 |
-| layer 0 start | — | Fades in over about 7.5 s |
-| body state | healthy | Pain, blood loss, stamina, cold, heat, hunger, thirst, insanity, dirt, stimulants and fog all change the full-screen passes |
+| `pixelate` | 开 | 按整数倍率放大像素，见“相机与分辨率” |
+| 分辨率、全屏 | — | 放大倍率、视野大小和泛光半径 |
+| `bloom` | 开 | 泛光 |
+| `filmgrain` | 1 | 胶片颗粒强度 |
+| `brightness` | 0 | 色阶量化后用平方根提亮 |
+| `darkerbackground` | 关 | 背景灰度取 0.5 或 0.2 |
+| 本局设置 `ambientlight` | 无 | 全局光照 |
+| 角色类型 | — | 类型 1 使用 800 级色阶，夜视值为 0.2 |
+| 第 0 层开场 | — | 约 7.5 秒内淡入 |
+| 身体状态 | 健康 | 疼痛、失血、体力、寒冷、炎热、饥饿、口渴、精神失常、污垢、兴奋剂和雾都会影响全屏处理 |
 
-## Comparing a render with a screenshot
+## 用实机截图对照渲染图
 
-- Take screenshots with `ScreenCapture.CaptureScreenshot` (the frame buffer without the window frame) and record `Camera.main.transform.position`. At 1920 × 1080, scale the screenshot down by 3 to get the game's 8 px per unit image and render the same 80 × 45 unit view.
-- Record the settings above and the full-screen pass parameters with each set of screenshots; compare dark areas with the posterize levels in mind.
-- Compare area means rather than single pixels: film grain adds strong per-pixel noise. Turning off the full-screen passes and film grain at runtime (renderer features `SetActive(false)`, `FilmGrain.active = false` on `volume.profile`, not `sharedProfile`) gives clean images for calibration; turn them back on afterwards.
-- A screenshot taken after the character moved away from where it stood at export time has the character's own light (`EyeLight`, intensity 1, radius 26) in a different place; move the character's lights to the screenshot position before comparing.
-- Results on 2026-11-29 (layer 0, clean screenshot, same export): lighting and grading within 6 % (median linear luminance ratio 0.94, log deviation 0.056); bloom adds 0.00132 on average in the game and 0.00127 in the renderer (spatial correlation 0.88); the full-screen passes darken by 0.00286 and 0.00268.
-- Layer 9 (`WWMRProfile`) has a vignette (intensity 0.336, blue, rounded) and chromatic aberration. They are screen effects: on 2026-11-29 the game / render luminance ratio was 0.94–0.99 at the screen centre and about 0.6 at the edges. Compare layer 9 at the screen centre. The `WWMRLight` cookie matched the game with the light at camera × 0.74 at its native size.
-- The `fullbright` console command does not turn lighting off: `WorldGeneration.UpdateAmbientLight` sets the global light intensity to 0.7, and point lights still add. Compare a fullbright screenshot with a lit render whose ambient light is raised by 0.7, not with an unlit render (that one is about 1.5 times brighter).
-- Screenshots and exports must come from the same generated layer; going back to a layer with `skiplayer` generates a new one.
-- The blue heart belongs to layer 9. In normal play the standing character comes within 10 units of it, and the cutscene (`BlueHeart.Cutscene`) destroys it after about 5 s and embeds it in the character, who then has a special look. The heart sits under `DOSPAWN`, which survives layer regeneration, so a run that skips layers still has it on layer 10 and later. Fix this when exporting, not when rendering: export layer 9, then let the character stand next to the heart until the cutscene ends, `heal`, and change layers; or destroy `BlueHeart.main.gameObject` before exporting a later layer (the character then lacks the embedded look). In an endless run the cutscene resets the world to layer 0.
+- 用 `ScreenCapture.CaptureScreenshot` 获取不带窗口边框的帧缓冲截图，同时记录 `Camera.main.transform.position`。1920 × 1080 的截图缩小到三分之一后，就是每单位 8 像素的图像。渲染时取相同的 80 × 45 单位视野。
+- 每组截图都记录上述设置和全屏处理参数。对比暗部时要考虑色阶量化。
+- 胶片颗粒会给单个像素带来很强的噪声，比较时取区域均值。需要干净的校准图时，运行中关闭全屏处理（对 renderer feature 调用 `SetActive(false)`），并在 `volume.profile` 上设置 `FilmGrain.active = false`。改 `sharedProfile` 不会影响实际配置。对照完成后恢复设置。
+- 若截图时角色已离开导出位置，其自身灯光（`EyeLight`，强度 1，半径 26）也随之移动。比较前先把渲染图中的角色灯光移到截图位置。
+- 2026-11-29，第 0 层同一份导出与干净截图对照，光照和调色的误差在 6% 以内，线性亮度比中位数为 0.94，对数偏差为 0.056。泛光使游戏平均亮度增加 0.00132，渲染图增加 0.00127，空间相关性为 0.88。全屏处理分别使亮度降低 0.00286 和 0.00268。
+- 第 9 层 `WWMRProfile` 使用蓝色圆角暗角（强度 0.336）和色差，均作用于屏幕空间。2026-11-29 实测，游戏与渲染图的亮度比在屏幕中心为 0.94–0.99，边缘约为 0.6，因此第 9 层宜在画面中心对照。把光源移到相机坐标的 0.74 倍处，按原尺寸绘制 `WWMRLight` 的 cookie，与实机吻合。
+- 控制台命令 `fullbright` 会让 `WorldGeneration.UpdateAmbientLight` 将全局光强设为 0.7，点光源仍参与叠加。对照这种截图时，应在有光照的渲染中把环境光提高 0.7。完全关闭光照的图会亮约 1.5 倍。
+- 截图和导出必须来自同一次生成。用 `skiplayer` 返回同一层号会生成一张新地图。
+- 蓝心属于第 9 层。正常游玩时，站立的角色进入蓝心 10 单位内就会触发 `BlueHeart.Cutscene`。约 5 秒后，过场销毁蓝心，把它嵌入角色，角色外观也会改变。蓝心挂在跨层保留的 `DOSPAWN` 下，直接跳层会让它在第 10 层及以后仍然存在。要取得正确的测试素材，先导出第 9 层，再让角色站在蓝心旁等过场结束，执行 `heal` 后换层。另一种办法是在导出后续层前销毁 `BlueHeart.main.gameObject`，但角色不会有嵌入蓝心的外观。无尽模式下，该过场会把世界重置到第 0 层。
