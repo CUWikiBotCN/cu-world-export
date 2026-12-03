@@ -100,6 +100,7 @@ JSON 和网格属性首次访问时读取文件，之后复用缓存。网格只
 | 顶层为数组的 `*.json`（`overlays/block_damage.json`） | 数组长度 |
 | `chunks.json`、`palette.json`、`liquids.json` | 分别计算 `chunks`、`tiles`、`liquids` 的长度 |
 | `sprites.json`、`materials.json`、`mods.json` | 顶层键的数量 |
+| `textures.json` | 导出器记录纹理数。当前读取器尚未核对这项计数，会发出警告，仍会检查文件大小和 SHA-256 |
 | 其他文件（`world.json`、`skipped.json`、PNG 等） | 无计数 |
 
 ## 合成测试数据

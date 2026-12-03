@@ -95,7 +95,7 @@
   | `*.jsonl` | 非空行数 |
   | 顶层为数组的 JSON 文件 | 数组长度 |
   | `chunks.json`、`palette.json`、`liquids.json` | 分别取 `chunks`、`tiles`、`liquids` 的长度 |
-  | `sprites.json`、`materials.json`、`mods.json` | 键的数量 |
+  | `sprites.json`、`materials.json`、`mods.json`、`textures.json` | 顶层键的数量 |
   | 其他文件 | 省略 `count` |
 - `plugins` 列出 BepInEx 找到的所有插件。自 0.3.0 起，插件对象已不存在时 `active` 为 false。例如，玩家从菜单关闭 Casualties Together 后，该插件会销毁自身对象。
 - `placements_complete` 为 true 需要同时满足三个条件。插件在当前层生成前已加载，所有放置事件钩子均已安装，且导出并非来自联机客户端。
