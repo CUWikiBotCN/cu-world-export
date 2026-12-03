@@ -67,7 +67,45 @@ namespace CuWorldExport
             return message;
         }
 
+        // Measure between consecutive coroutine callbacks. The last sample includes
+        // closing the archive, which occurs after the manifest timings are recorded.
         private static IEnumerator Run()
+        {
+            var wall = Stopwatch.StartNew();
+            var firstFrame = Time.frameCount;
+            var longestFrame = firstFrame;
+            long longestTicks = 0;
+            float longestUnityDelta = 0f;
+            var collections = GC.CollectionCount(0);
+            var export = WriteExport();
+            while (true)
+            {
+                var frame = Time.frameCount;
+                var start = wall.ElapsedTicks;
+                var more = export.MoveNext();
+                if (!more && LastPath == null)
+                {
+                    yield break;
+                }
+                var elapsed = wall.ElapsedMilliseconds;
+                yield return null;
+                var ticks = wall.ElapsedTicks - start;
+                if (ticks > longestTicks)
+                {
+                    longestTicks = ticks;
+                    longestFrame = frame;
+                }
+                longestUnityDelta = Math.Max(longestUnityDelta, Time.unscaledDeltaTime);
+                if (!more)
+                {
+                    var longestMs = longestTicks * 1000.0 / Stopwatch.Frequency;
+                    Plugin.Log.LogMessage($"F9 frames {firstFrame}-{frame}: longest_frame={longestFrame}, longest_ms={longestMs:F1}, unity_longest_ms={longestUnityDelta * 1000:F1}, request_to_finish_ms={elapsed}, gc0={GC.CollectionCount(0) - collections}");
+                    yield break;
+                }
+            }
+        }
+
+        private static IEnumerator WriteExport()
         {
             Busy = true;
             LastPath = null;
@@ -94,7 +132,10 @@ namespace CuWorldExport
             try
             {
                 sink = new ExportSink(cfg.ResolveOutputDir(), baseName, cfg.PackZip.Value);
+                ctx.Stats["snapshot_frame"] = Time.frameCount;
+                var snapshot = Stopwatch.StartNew();
                 Snapshot(world, ctx, sink, cfg);
+                ctx.Timings["snapshot"] = snapshot.ElapsedMilliseconds;
                 spriteWriter = ctx.Sprites.Write(sink, ctx, cfg.IncludeSprites.Value,
                     new SpriteCache(cfg.UseSpriteCache.Value ? SpriteCacheDir(cfg) : null));
             }
@@ -107,6 +148,7 @@ namespace CuWorldExport
             // The snapshot frame ends here. Serialising and compressing the captured data
             // does not need Unity, so it runs on a worker thread while frames continue.
             yield return null;
+            ctx.Stats["deferred_start_frame"] = Time.frameCount;
             var deferredWatch = Stopwatch.StartNew();
             var deferred = System.Threading.Tasks.Task.Run(() =>
             {
@@ -119,6 +161,7 @@ namespace CuWorldExport
             {
                 yield return null;
             }
+            ctx.Deferred.Clear();
             if (deferred.IsFaulted)
             {
                 Fail(sink, deferred.Exception?.GetBaseException() ?? new Exception("deferred write failed"));
@@ -127,6 +170,7 @@ namespace CuWorldExport
             ctx.Timings["deferred_write"] = deferredWatch.ElapsedMilliseconds;
 
             // Sprite pixels are read one texture per frame to avoid a long freeze.
+            ctx.Stats["sprites_start_frame"] = Time.frameCount;
             var spriteWatch = Stopwatch.StartNew();
             while (true)
             {
@@ -190,11 +234,13 @@ namespace CuWorldExport
             var multiplayer = Compat.TogetherCompat.Mod != null
                 ? Compat.TogetherCompat.Capture(cfg.AnonymizePlayers.Value, ctx)
                 : null;
+            ctx.Timings["multiplayer_capture"] = phase.ElapsedMilliseconds;
             ctx.Multiplayer = multiplayer;
             if (cfg.ForceLegIk.Value)
             {
                 ctx.ForcedIk = LegSettler.Run(ws, ctx);
             }
+            ctx.Timings["leg_settle"] = phase.ElapsedMilliseconds - ctx.Timings["multiplayer_capture"];
             Mark("force_leg_ik");
 
             var dumpFields = cfg.IncludeComponentFields.Value;
@@ -259,14 +305,7 @@ namespace CuWorldExport
             }
             sink.AddJson("world.json", worldJson);
             // Serialising the objects took about 2 s; it runs on the worker thread later.
-            ctx.Deferred.Add(() =>
-            {
-                if (multiplayer != null && multiplayer.Anonymized)
-                {
-                    walker.Objects.ForEach(multiplayer.ReplaceNames);
-                }
-                sink.AddJsonLines("objects.jsonl", walker.Objects);
-            });
+            ctx.Deferred.Add(() => sink.AddJsonLines("objects.jsonl", walker.DrainObjectRows()));
             ctx.Deferred.Add(() => sink.AddJsonLines("tilemaps.jsonl", walker.Tilemaps));
 
             var placements = PlacementLog.Complete ? new List<JObject>(PlacementLog.Entries) : new List<JObject>();

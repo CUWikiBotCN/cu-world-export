@@ -14,7 +14,7 @@ namespace CuWorldExport
     {
         public const string Guid = "cu.worldexport";
         public const string Name = "CuWorldExport";
-        public const string Version = "0.3.3";
+        public const string Version = "0.3.4";
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;

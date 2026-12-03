@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace CuWorldExport
@@ -42,9 +43,7 @@ namespace CuWorldExport
             }
         }
 
-        internal bool Has(string path) => _written.Contains(path);
-
-        internal void Add(string path, byte[] data, long? count = null, bool listed = true)
+        private Stream OpenEntry(string path)
         {
             if (!_written.Add(path))
             {
@@ -55,27 +54,32 @@ namespace CuWorldExport
                 var level = path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
                     ? CompressionLevel.NoCompression
                     : CompressionLevel.Optimal;
-                var entry = _archive.CreateEntry(path, level);
-                using (var s = entry.Open())
-                {
-                    s.Write(data, 0, data.Length);
-                }
+                return _archive.CreateEntry(path, level).Open();
             }
-            else
+            var full = Path.Combine(_tempPath, path.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full));
+            return File.Create(full);
+        }
+
+        internal void Add(string path, byte[] data, long? count = null, bool listed = true)
+        {
+            using (var output = OpenEntry(path))
             {
-                var full = Path.Combine(_tempPath, path.Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(Path.GetDirectoryName(full));
-                File.WriteAllBytes(full, data);
+                output.Write(data, 0, data.Length);
             }
-            if (!listed)
+            if (listed)
             {
-                return;
+                Record(path, data.LongLength, Sha256Hex(data), count);
             }
+        }
+
+        private void Record(string path, long bytes, string sha256, long? count)
+        {
             var record = new JObject
             {
                 ["path"] = path,
-                ["bytes"] = data.LongLength,
-                ["sha256"] = Sha256Hex(data),
+                ["bytes"] = bytes,
+                ["sha256"] = sha256,
             };
             if (count.HasValue)
             {
@@ -88,14 +92,58 @@ namespace CuWorldExport
 
         internal void AddJsonLines(string path, IEnumerable<JToken> lines)
         {
-            var sb = new StringBuilder();
-            long n = 0;
-            foreach (var line in lines)
+            using (var output = OpenEntry(path))
+            using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
-                sb.Append(Json.Line(line)).Append('\n');
-                n++;
+                var content = new HashedOutput(output, hash);
+                long count = 0;
+                using (var text = new StreamWriter(content, Json.Utf8, 16384, leaveOpen: true))
+                using (var writer = new JsonTextWriter(text) { Formatting = Formatting.None, CloseOutput = false })
+                {
+                    foreach (var line in lines)
+                    {
+                        line.WriteTo(writer);
+                        text.Write('\n');
+                        count++;
+                    }
+                }
+                Record(path, content.BytesWritten, Hex(hash.GetHashAndReset()), count);
             }
-            Add(path, Json.Utf8.GetBytes(sb.ToString()), n);
+        }
+
+        // Count and hash the exact UTF-8 bytes before the archive compresses them.
+        private sealed class HashedOutput : Stream
+        {
+            private readonly Stream _output;
+            private readonly IncrementalHash _hash;
+
+            internal HashedOutput(Stream output, IncrementalHash hash)
+            {
+                _output = output;
+                _hash = hash;
+            }
+
+            internal long BytesWritten { get; private set; }
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                _output.Write(buffer, offset, count);
+                _hash.AppendData(buffer, offset, count);
+                BytesWritten += count;
+            }
+
+            public override void Flush() => _output.Flush();
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => throw new NotSupportedException();
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
         }
 
         internal JArray Files => _files;

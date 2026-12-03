@@ -43,6 +43,68 @@ namespace CuWorldExport
             return FieldsOf(target, 0);
         }
 
+        // Assembly and scalar JSON allocation can wait until the writer owns the row.
+        // References and collections still use Value while the scene is on the snapshot frame.
+        internal CapturedFields CaptureBuildingFields(BuildingEntity building)
+        {
+            _nodes = 0;
+            _visiting.Clear();
+            var fields = FieldsFor(building.GetType());
+            var values = new object[fields.Length];
+            for (var i = 0; i < fields.Length; i++)
+            {
+                try
+                {
+                    var v = fields[i].GetValue(building);
+                    if (_nodes < MaxNodesPerRoot && (v == null || v is string || v is bool ||
+                        v is float || v is int || v is ushort || v is Vector2Int))
+                    {
+                        _nodes++;
+                        values[i] = v;
+                    }
+                    else
+                    {
+                        values[i] = Value(v, 0);
+                    }
+                }
+                catch (Exception e)
+                {
+                    values[i] = FieldError(e);
+                }
+            }
+            return new CapturedFields(fields, values);
+        }
+
+        internal sealed class CapturedFields
+        {
+            private readonly FieldInfo[] _fields;
+            private readonly object[] _values;
+
+            internal CapturedFields(FieldInfo[] fields, object[] values)
+            {
+                _fields = fields;
+                _values = values;
+            }
+
+            internal JObject ToJson()
+            {
+                var row = new JObject();
+                for (var i = 0; i < _fields.Length; i++)
+                {
+                    var v = _values[i];
+                    row[FieldKey(row, _fields[i])] = v is Vector2Int cell ? Json.Arr(cell.x, cell.y) :
+                        v as JToken ?? new JValue(v);
+                }
+                return row;
+            }
+        }
+
+        private static string FieldKey(JObject row, FieldInfo field) =>
+            row.ContainsKey(field.Name) ? field.DeclaringType.Name + "." + field.Name : field.Name;
+
+        private static JObject FieldError(Exception e) =>
+            new JObject { ["$error"] = e.GetType().Name + ": " + e.Message };
+
         // Converts one value, for callers that dump a static or a single field.
         internal JToken DumpValue(object value)
         {
@@ -56,14 +118,14 @@ namespace CuWorldExport
             var result = new JObject();
             foreach (var f in FieldsFor(target.GetType()))
             {
-                var key = result.ContainsKey(f.Name) ? f.DeclaringType.Name + "." + f.Name : f.Name;
+                var key = FieldKey(result, f);
                 try
                 {
                     result[key] = Value(f.GetValue(target), depth);
                 }
                 catch (Exception e)
                 {
-                    result[key] = new JObject { ["$error"] = e.GetType().Name + ": " + e.Message };
+                    result[key] = FieldError(e);
                 }
             }
             return result;

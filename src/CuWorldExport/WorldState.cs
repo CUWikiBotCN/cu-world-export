@@ -208,11 +208,14 @@ namespace CuWorldExport
             var codes = new byte[Width * Height];
             var blocks = BlocksRef(World);
             var tiles = World.tiles;
+            var bounds = new BoundsInt(-HalfChunk, -HalfChunk, 0, ChunkSize, ChunkSize, 1);
+            var chunkTiles = new TileBase[ChunkSize * ChunkSize];
             for (var cx = 0; cx < ChunkWidth; cx++)
             {
                 for (var cy = 0; cy < ChunkHeight; cy++)
                 {
                     var map = _chunks[cx, cy];
+                    var fullBlock = map.GetTilesBlockNonAlloc(bounds, chunkTiles) == chunkTiles.Length;
                     var bad = 0;
                     var computed = _computed != null && _computed[cx, cy];
                     if (computed)
@@ -238,7 +241,9 @@ namespace CuWorldExport
                             }
                             var block = blocks[x, y];
                             var expected = block < tiles.Length ? tiles[block] : null;
-                            if (map.GetTile(cell) != expected)
+                            // Unity packs a 2D block with x varying fastest. The export uses x * Height + y.
+                            var actual = fullBlock ? chunkTiles[i + j * ChunkSize] : map.GetTile(cell);
+                            if (actual != expected)
                             {
                                 bad++;
                             }

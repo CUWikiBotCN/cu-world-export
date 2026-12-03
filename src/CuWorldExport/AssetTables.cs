@@ -8,6 +8,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Tilemaps;
 using Object = UnityEngine.Object;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace CuWorldExport
 {
@@ -385,12 +386,17 @@ namespace CuWorldExport
                     bytes[i++] = c.a;
                 }
             }
-            if (ArrayRowsTopDown())
+            return EncodeRgba(bytes, crop.width, crop.height, ArrayRowsTopDown());
+        }
+
+        private static byte[] EncodeRgba(byte[] pixels, int width, int height, bool flip)
+        {
+            if (flip)
             {
-                FlipRows(bytes, crop.width * 4, crop.height);
+                FlipRows(pixels, width * 4, height);
             }
-            return ImageConversion.EncodeArrayToPNG(bytes, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm,
-                (uint)crop.width, (uint)crop.height);
+            return ImageConversion.EncodeArrayToPNG(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm,
+                (uint)width, (uint)height);
         }
 
         private static bool? _arrayRowsTopDown;
@@ -427,6 +433,43 @@ namespace CuWorldExport
                 Buffer.BlockCopy(bytes, top * stride, tmp, 0, stride);
                 Buffer.BlockCopy(bytes, bottom * stride, bytes, top * stride, stride);
                 Buffer.BlockCopy(tmp, 0, bytes, bottom * stride, stride);
+            }
+        }
+
+        // A private copy of mip zero. Its worker owns the buffer, including any row reversal.
+        internal sealed class CapturedPixels
+        {
+            private readonly int _width;
+            private readonly int _height;
+            private readonly bool _flip;
+            private readonly byte[] _pixels;
+
+            internal CapturedPixels(Texture2D readable)
+            {
+                _width = readable.width;
+                _height = readable.height;
+                _flip = ArrayRowsTopDown();
+                _pixels = readable.GetPixelData<byte>(0).ToArray();
+            }
+
+            internal byte[] Encode() => EncodeRgba(_pixels, _width, _height, _flip);
+        }
+
+        internal static CapturedPixels Capture(Texture texture, Stopwatch copy)
+        {
+            var readable = ReadableCopy(texture);
+            try
+            {
+                copy.Start();
+                return new CapturedPixels(readable);
+            }
+            finally
+            {
+                copy.Stop();
+                if (readable != texture)
+                {
+                    Object.Destroy(readable);
+                }
             }
         }
 
@@ -595,6 +638,9 @@ namespace CuWorldExport
         internal void Write(ExportSink sink, ExportContext ctx, bool includePixels)
         {
             var table = new JObject();
+            var read = new Stopwatch();
+            var copy = new Stopwatch();
+            var images = new Queue<(JObject Entry, PixelReader.CapturedPixels Pixels)>();
             foreach (var kv in _textures)
             {
                 var t = kv.Value;
@@ -614,21 +660,55 @@ namespace CuWorldExport
                 {
                     try
                     {
-                        var png = PixelReader.Png(t);
-                        var path = "textures/" + ExportSink.Sha1Hex(png) + ".png";
-                        if (!sink.Has(path))
-                        {
-                            sink.Add(path, png);
-                        }
-                        entry["png"] = path;
+                        read.Start();
+                        images.Enqueue((entry, PixelReader.Capture(t, copy)));
                     }
                     catch (Exception e)
                     {
                         ctx.Error("texture:" + t.name, "TextureTable", e);
                     }
+                    finally
+                    {
+                        read.Stop();
+                    }
                 }
                 table[kv.Key] = entry;
             }
+            ctx.Timings["textures_read"] = read.ElapsedMilliseconds - copy.ElapsedMilliseconds;
+            ctx.Timings["textures_copy"] = copy.ElapsedMilliseconds;
+            ctx.Deferred.Insert(0, () => WriteImages(sink, ctx, table, images));
+        }
+
+        private static void WriteImages(ExportSink sink, ExportContext ctx, JObject table,
+            Queue<(JObject Entry, PixelReader.CapturedPixels Pixels)> images)
+        {
+            var total = Stopwatch.StartNew();
+            var encode = new Stopwatch();
+            var written = new HashSet<string>();
+            while (images.Count > 0)
+            {
+                var image = images.Dequeue();
+                try
+                {
+                    encode.Start();
+                    var png = image.Pixels.Encode();
+                    encode.Stop();
+                    var path = "textures/" + ExportSink.Sha1Hex(png) + ".png";
+                    if (!written.Contains(path))
+                    {
+                        sink.Add(path, png);
+                        written.Add(path);
+                    }
+                    image.Entry["png"] = path;
+                }
+                catch (Exception e)
+                {
+                    encode.Stop();
+                    ctx.Error("texture:" + (string)image.Entry["name"], "TextureTable", e);
+                }
+            }
+            ctx.Timings["textures_encode"] = encode.ElapsedMilliseconds;
+            ctx.Timings["textures_pack"] = total.ElapsedMilliseconds - encode.ElapsedMilliseconds;
             sink.AddJson("textures.json", table, table.Count);
         }
     }

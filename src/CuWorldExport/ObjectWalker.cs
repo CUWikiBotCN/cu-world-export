@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
@@ -15,10 +16,16 @@ namespace CuWorldExport
         private readonly ExportContext _ctx;
         private readonly WorldState _world;
         private readonly bool _dumpFields;
-        private readonly List<JToken> _objects = new List<JToken>();
+        private readonly List<ObjectSnapshot> _objects = new List<ObjectSnapshot>();
+        private readonly Queue<(int Row, JObject Component, FieldDumper.CapturedFields Fields)> _buildingFields =
+            new Queue<(int, JObject, FieldDumper.CapturedFields)>();
         private readonly List<JToken> _tilemaps = new List<JToken>();
         private readonly Compat.MultiplayerState _multiplayer;
         private readonly HashSet<Transform> _playerRoots = new HashSet<Transform>();
+        private readonly Stopwatch _componentLookup = new Stopwatch();
+        private readonly Stopwatch _objectHeader = new Stopwatch();
+        private readonly Stopwatch _fieldDumps = new Stopwatch();
+        private readonly Stopwatch _tilemapCapture = new Stopwatch();
         private Transform _cameraRoot;
         private Transform _gridRoot;
 
@@ -30,7 +37,27 @@ namespace CuWorldExport
             _multiplayer = multiplayer;
         }
 
-        internal List<JToken> Objects => _objects;
+        // Consumed by the serial writer after the snapshot frame.
+        internal IEnumerable<JToken> DrainObjectRows()
+        {
+            for (var i = 0; i < _objects.Count; i++)
+            {
+                while (_buildingFields.Count > 0 && _buildingFields.Peek().Row == i)
+                {
+                    var pending = _buildingFields.Dequeue();
+                    pending.Component["fields"] = pending.Fields.ToJson();
+                }
+                var row = _objects[i].ToJson();
+                // The attached component tokens now point back to this row.
+                _objects[i] = null;
+                if (_multiplayer?.Anonymized == true)
+                {
+                    _multiplayer.ReplaceNames(row);
+                }
+                yield return row;
+            }
+        }
+
         internal List<JToken> Tilemaps => _tilemaps;
 
         internal void Walk()
@@ -54,97 +81,73 @@ namespace CuWorldExport
             {
                 Visit(root.transform, null, null, null, null);
             }
+            _ctx.Timings["object_header"] = _objectHeader.ElapsedMilliseconds;
+            _ctx.Timings["object_lookup"] = _componentLookup.ElapsedMilliseconds;
+            _ctx.Timings["object_fields"] = _fieldDumps.ElapsedMilliseconds;
+            _ctx.Timings["object_tilemaps"] = _tilemapCapture.ElapsedMilliseconds;
         }
 
         private void Visit(Transform t, Transform parent, string parentPath, string parentCategory, int? container)
         {
             var go = t.gameObject;
-            var path = parentPath == null ? go.name : parentPath + "/" + go.name;
+            var name = go.name;
+            var path = parentPath == null ? name : parentPath + "/" + name;
+            _componentLookup.Start();
             var category = Classify(t, parent, parentCategory);
+            _componentLookup.Stop();
             var id = go.GetInstanceID();
 
-            var o = new JObject
-            {
-                ["id"] = id,
-                ["parent"] = parent != null ? (JToken)parent.gameObject.GetInstanceID() : JValue.CreateNull(),
-                ["path"] = path,
-                ["name"] = go.name,
-                ["base_name"] = BaseName(go.name),
-                ["active_self"] = go.activeSelf,
-                ["active_in_hierarchy"] = go.activeInHierarchy,
-                ["tag"] = SafeTag(go),
-                ["layer"] = go.layer,
-                ["position"] = Json.V3(t.position),
-                ["rotation"] = Json.Q(t.rotation),
-                ["euler_z"] = t.eulerAngles.z,
-                ["lossy_scale"] = Json.V3(t.lossyScale),
-                ["local"] = new JObject
-                {
-                    ["position"] = Json.V3(t.localPosition),
-                    ["rotation"] = Json.Q(t.localRotation),
-                    ["scale"] = Json.V3(t.localScale),
-                },
-                ["category"] = category,
-            };
+            _objectHeader.Start();
+            var o = new ObjectSnapshot(go, t, parent, id, name, path, category, container);
+            _objectHeader.Stop();
             if (_multiplayer != null)
             {
                 var player = parent == null ? _multiplayer.PlayerWithRoot(t) : null;
                 if (player != null)
                 {
-                    o["player"] = new JObject { ["index"] = player.Index, ["local"] = player.Local };
+                    o.Player = new JObject { ["index"] = player.Index, ["local"] = player.Local };
                 }
                 if (_multiplayer.InactiveBy.TryGetValue(id, out var mark))
                 {
-                    o["inactive_by"] = mark;
+                    o.InactiveBy = mark;
                 }
                 if (_multiplayer.NetSyncedObjectIds.Contains(id))
                 {
-                    o["net_synced"] = true;
+                    o.NetSynced = true;
                 }
             }
 
-            var chunk = _world.ChunkAt(t.position);
-            if (chunk.HasValue)
+            o.Chunk = _world.ChunkAt(o.Position);
+            if (o.Chunk.HasValue)
             {
-                o["chunk"] = Json.Arr(chunk.Value.x, chunk.Value.y);
-                o["chunk_active"] = _world.ChunkRendererEnabled(chunk.Value);
+                o.ChunkActive = _world.ChunkRendererEnabled(o.Chunk.Value);
             }
-            else
-            {
-                o["chunk"] = null;
-                o["chunk_active"] = null;
-            }
-            o["in_container"] = container.HasValue ? (JToken)container.Value : JValue.CreateNull();
 
-            var components = new JArray();
             int? ownContainer = null;
-            JObject nameRef = null;
-            foreach (var c in go.GetComponents<Component>())
+            _componentLookup.Start();
+            var attached = go.GetComponents<Component>();
+            _componentLookup.Stop();
+            foreach (var c in attached)
             {
                 if (c == null)
                 {
-                    components.Add(new JObject { ["type"] = "<missing script>" });
+                    o.Components.Add(new JObject { ["type"] = "<missing script>" });
                     continue;
                 }
                 if (c is Transform)
                 {
                     continue;
                 }
-                if (nameRef == null)
+                if (o.NameRef == null)
                 {
-                    nameRef = NameRef(c, path);
+                    o.NameRef = NameRef(c, path);
                 }
                 if (c is Container)
                 {
                     ownContainer = id;
                 }
-                components.Add(DescribeComponent(c, path));
+                o.Components.Add(DescribeComponent(c, path));
             }
-            if (nameRef != null)
-            {
-                o["name_ref"] = nameRef;
-            }
-            o["components"] = components;
             _objects.Add(o);
 
             var childContainer = ownContainer ?? container;
@@ -182,7 +185,15 @@ namespace CuWorldExport
             {
                 if (c is Tilemap tilemap)
                 {
-                    o["tilemap"] = _world.IsWorldChunk(tilemap) ? JValue.CreateNull() : (JToken)AddTilemap(tilemap, path);
+                    _tilemapCapture.Start();
+                    try
+                    {
+                        o["tilemap"] = _world.IsWorldChunk(tilemap) ? JValue.CreateNull() : (JToken)AddTilemap(tilemap, path);
+                    }
+                    finally
+                    {
+                        _tilemapCapture.Stop();
+                    }
                 }
                 if (c is LineRenderer && _ctx.ForcedIk.Contains(c.gameObject.GetInstanceID()))
                 {
@@ -198,7 +209,23 @@ namespace CuWorldExport
                     {
                         if (_dumpFields)
                         {
-                            o["fields"] = _ctx.Fields.DumpFields(c);
+                            _fieldDumps.Start();
+                            try
+                            {
+                                if (type == typeof(BuildingEntity))
+                                {
+                                    var fields = _ctx.Fields.CaptureBuildingFields((BuildingEntity)c);
+                                    _buildingFields.Enqueue((_objects.Count, o, fields));
+                                }
+                                else
+                                {
+                                    o["fields"] = _ctx.Fields.DumpFields(c);
+                                }
+                            }
+                            finally
+                            {
+                                _fieldDumps.Stop();
+                            }
                         }
                     }
                     else
@@ -345,18 +372,6 @@ namespace CuWorldExport
                 n = n.Substring(0, n.Length - clone.Length).TrimEnd();
             }
             return n;
-        }
-
-        private static string SafeTag(GameObject go)
-        {
-            try
-            {
-                return go.tag;
-            }
-            catch (Exception)
-            {
-                return null;
-            }
         }
     }
 }

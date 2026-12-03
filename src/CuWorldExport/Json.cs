@@ -48,7 +48,5 @@ namespace CuWorldExport
         internal static JObject Bounds(Bounds b) => new JObject { ["min"] = V3(b.min), ["max"] = V3(b.max) };
 
         internal static byte[] Bytes(JToken token) => Utf8.GetBytes(token.ToString(Formatting.None));
-
-        internal static string Line(JToken token) => token.ToString(Formatting.None);
     }
 }
