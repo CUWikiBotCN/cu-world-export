@@ -12,6 +12,10 @@ namespace CuWorldExport.MapSync
     // confirmed after the second request: either the host sent it (the client now holds the
     // host's copy) or the host found it equal. A correction lost in both passes still looks
     // like a match.
+    //
+    // From Together 5.5.7 the host does not send the same chunk to the same player again within
+    // 2 s. The probe is therefore a chunk that has not arrived lately, and the second pass waits
+    // until the region has been quiet that long, so the host can resend corrections lost in the first.
     internal sealed class MapSyncer
     {
         private const int AscentDepth = 10;
@@ -23,6 +27,7 @@ namespace CuWorldExport.MapSync
         private const int MaxAttempts = 3;
         private const int MaxProbeMisses = 5;
         private const uint ProbeMask = 0xA5A5A5A5u;
+        private const float ResendCooldownSeconds = 2.5f;
 
         private static readonly AccessTools.FieldRef<WorldGeneration, ushort[,]> WorldBlocks =
             AccessTools.FieldRefAccess<WorldGeneration, ushort[,]>("worldBlocks");
@@ -92,7 +97,8 @@ namespace CuWorldExport.MapSync
             }
             var waited = now - _pending.SentAt;
             var hostStillSending = now - ChunkReplies.LastAnyAt < QuietSeconds;
-            if (waited < MinWaitSeconds || (hostStillSending && waited < MaxWaitSeconds))
+            var regionInCooldown = _pending.Pass == 1 && now - LastReplyIn(_pending) < ResendCooldownSeconds;
+            if (waited < MinWaitSeconds || ((hostStillSending || regionInCooldown) && waited < MaxWaitSeconds))
             {
                 return;
             }
@@ -165,6 +171,38 @@ namespace CuWorldExport.MapSync
             _nextAt = now + _plugin.IntervalSeconds.Value * 5f;
         }
 
+        private float LastReplyIn(Request request)
+        {
+            var size = _link.RegionSize;
+            var last = float.NegativeInfinity;
+            for (var x = request.X; x < request.X + size; x++)
+            {
+                for (var y = request.Y; y < request.Y + size; y++)
+                {
+                    last = Mathf.Max(last, ChunkReplies.ReceivedAt[x, y]);
+                }
+            }
+            return last;
+        }
+
+        // Falls back to the first candidate when every chunk arrived lately; a probe the host
+        // leaves unanswered is retried by ProbeMissed.
+        private int ProbeIndex(int cornerX, int cornerY, int pass, int attempt, float now)
+        {
+            var size = _link.RegionSize;
+            var count = size * size;
+            var first = (pass * 27 + attempt * 11) % count;
+            for (var i = 0; i < count; i++)
+            {
+                var candidate = (first + i) % count;
+                if (now - ChunkReplies.ReceivedAt[cornerX + candidate % size, cornerY + candidate / size] >= ResendCooldownSeconds)
+                {
+                    return candidate;
+                }
+            }
+            return first;
+        }
+
         private void Confirm(Request request)
         {
             var confirmed = MapSyncState.ConfirmedAt;
@@ -191,7 +229,7 @@ namespace CuWorldExport.MapSync
         private void Send(WorldGeneration world, int cornerX, int cornerY, int pass, int attempt, float now)
         {
             var size = _link.RegionSize;
-            var probe = (pass * 27 + attempt * 11) % (size * size);
+            var probe = ProbeIndex(cornerX, cornerY, pass, attempt, now);
             var request = new Request
             {
                 X = cornerX,

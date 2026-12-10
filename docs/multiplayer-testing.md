@@ -102,7 +102,7 @@ start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -
 - 导出器和 MapSync 读取的字段、方法和消息都还在，导出不会因版本报错。选角等待的类型移到了 `Fullgame/`，`Waiting` 等成员不变。
 - Together 强制依赖 CUCoreLib 1.2 或更高版本。导出器用到的 CUCoreLib 查询接口与 1.1 相同，CUCoreLib 收块函数的前缀也没有变化。
 - Chunk sleep 只登记物品和建筑，不再关闭对象。视野剔除（`Together.CullWorld`）负责关闭所有远处对象，所以导出里 `chunk_sleep_objects` 为 0，远处对象都带 `inactive_by: casualties_together:cull_world`。`[CpuAdv]` 没有总开关了，要做对照可以调大 `PropWakeDistance` 和 `EnemyWakeDistance`。视野剔除在第 11 层不运行。
-- 房主在 2 秒内不会把同一个同步块重发给同一个客户端。MapSync 0.1.0 的第二遍请求可能落在这 2 秒内，探针区块没有回应时，它会在 10 秒后换一个探针重试。日志里偶尔出现的探针未回应不一定是故障，只有连续 5 次才会停下。
+- 房主在 2 秒内不会把同一个同步块重发给同一个客户端。MapSync 0.1.0 的第二遍请求可能落在这 2 秒内，探针区块没有回应时，它会在 10 秒后换一个探针重试。日志里偶尔出现的探针未回应不一定是故障，只有连续 5 次才会停下。MapSync 0.1.1 避开了这段时间，见下一节。
 - 新增无头服务器。无头服务器上 `role` 为 `dedicated_server`；房主用来游玩的窗口通过本机管道连接服务器，导出时按客户端处理。
 - 房主转移已经启用。转移之后的 `role` 和 `sync.json` 还没有实测。
 
@@ -112,6 +112,7 @@ start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -
 - 它在客户端上按区域（8×8 个同步块）向主机请求核对，每个区域发两遍，每遍带一个故意写错的校验值作为探针。日志里有 `Map sync is on`；停下时有一条 `Map sync stopped` 警告。
 - 客户端导出的 `sync.json` 里 `tiles.map_sync` 记录状态、请求数、收到的块数和每块的确认时间；`checked_seconds_ago` 已合并它的确认。
 - 主机日志里不应出现 `SUS: ChunksHash` 警告。
+- 0.1.1 起，探针只选 2.5 秒内没有收到过的区块，第二遍要等这个区域 2.5 秒没有收到区块后才发（最多等 15 秒）。这样能避开 Together 5.5.7 起的重发冷却，第一遍丢失的修正也能在第二遍补回。第一遍收到过区块的区域因此最多多等约 1.5 秒。实测时对比第十九轮：确认数和用时应相近，确认的块应与主机一致。
 - CUCoreLib 也给 Together 的收块函数挂了前缀：它自己读消息、写入方块并调用 `UpdateChunkClosest`，然后跳过原函数。助手的前缀因此必须最先运行（第十七、十八轮就是因为晚于它而认不出收到的块）。可以用 `MapSyncState.ReceiverCalls`（收块函数调用数）和 `ChunksReceived`（记下的块数）判断：前者增长而后者不变，就是这个问题。
 - 第十九轮（客户端在地层生成后加入，原地不动）：第 3 分钟确认 1010/1024 块，第 10 分钟 1016 块，确认的块和主机逐块一致；大量收块的第一分钟帧率有一次掉到 67。
 
