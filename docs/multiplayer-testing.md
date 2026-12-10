@@ -4,7 +4,7 @@
 
 本文写给在 Windows 侧跑实机测试的代理和维护者：怎样在同一台机器上开一个 Casualties Together 主机和若干客户端，怎样分别控制它们，以及已知的坑。`<GAME>` 是游戏目录，`<WORK>` 是测试用的工作目录，由维护者指定。
 
-适用版本：Casualties Together 5.5.5，CUCoreLib 1.1，BepInEx 5，HotRepl。
+适用版本：Casualties Together 5.5.5 至 5.5.8，CUCoreLib 1.1 和 1.2，BepInEx 5，HotRepl。
 
 ## 原理
 
@@ -46,7 +46,7 @@ start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -
 
 ## 开局和选角
 
-完整版游戏开局前有选角等待（`Together.CharacterSelectWait`）。没有公开接口，下面的反射调用在 5.5.4 和 5.5.5 上可用，换版本后要先核对：
+完整版游戏开局前有选角等待（`Together.CharacterSelectWait`）。没有公开接口，下面的反射调用在 5.5.4 至 5.5.8 上可用（5.5.8 只对照了源码），换版本后要先核对：
 
 - 主机开新局并标记就绪：`CharacterSelectWait.HostBeginNewRun(false)`，然后 `CharacterSelectWait.SetLocalReady(true)`。
 - 客户端加入后标记就绪：`CharacterSelectWait.SetLocalReady(true)`。
@@ -92,10 +92,19 @@ start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -
 ## Together 5.5.6 的变化（2026-12-01，静态分析）
 
 - 游戏进程启动时会把自己设为高优先级（以管理员身份运行时是实时优先级）。多开时其他程序会更卡，控制脚本的超时可能需要放宽。
-- 新的视野剔除默认开启，配置在 Together 的 BepInEx 配置文件 `[CpuAdv]` 节，`Enabled = false` 可以关掉，用来做对照。开启时 chunk sleep 只让每个玩家视野外 8 格（敌人和陷阱 60 格）内的物体保持开启，比 5.5.5 的 3×3 区块小得多，所以 `chunk_sleep_objects` 会明显变多。
+- 新的视野剔除默认开启，配置在 Together 的 BepInEx 配置文件 `[CpuAdv]` 节。5.5.6 中 `Enabled = false` 可以关掉它，用来做对照；5.5.7 删除了这个开关。开启时 chunk sleep 只让每个玩家视野外 8 格（敌人和陷阱 60 格）内的物体保持开启，比 5.5.5 的 3×3 区块小得多，所以 `chunk_sleep_objects` 会明显变多。
 - 客户端会冻结视野外的远端玩家（姿势、物理和组件），客户端导出里这些玩家 `body_frozen` 为 true。第十五轮里被冻结玩家的位置仍然跟着主机更新。
 - 5.5.5 会跳过视野外的 `IKHandle.Update`，导致 0.3.0 的主机导出里强制计算的腿全部缩成一个点；0.3.1 不再调用这个方法。
 - Together 升级包自带的 `patchers\CT_AutoUpdateApplier.dll` 是自动更新程序，测试环境不安装。
+
+## Together 5.5.7 和 5.5.8 的变化（2026-12-10，静态分析）
+
+- 导出器和 MapSync 读取的字段、方法和消息都还在，导出不会因版本报错。选角等待的类型移到了 `Fullgame/`，`Waiting` 等成员不变。
+- Together 强制依赖 CUCoreLib 1.2 或更高版本。导出器用到的 CUCoreLib 查询接口与 1.1 相同，CUCoreLib 收块函数的前缀也没有变化。
+- Chunk sleep 只登记物品和建筑，不再关闭对象。视野剔除（`Together.CullWorld`）负责关闭所有远处对象，所以导出里 `chunk_sleep_objects` 为 0，远处对象都带 `inactive_by: casualties_together:cull_world`。`[CpuAdv]` 没有总开关了，要做对照可以调大 `PropWakeDistance` 和 `EnemyWakeDistance`。视野剔除在第 11 层不运行。
+- 房主在 2 秒内不会把同一个同步块重发给同一个客户端。MapSync 0.1.0 的第二遍请求可能落在这 2 秒内，探针区块没有回应时，它会在 10 秒后换一个探针重试。日志里偶尔出现的探针未回应不一定是故障，只有连续 5 次才会停下。
+- 新增无头服务器。无头服务器上 `role` 为 `dedicated_server`；房主用来游玩的窗口通过本机管道连接服务器，导出时按客户端处理。
+- 房主转移已经启用。转移之后的 `role` 和 `sync.json` 还没有实测。
 
 ## 客户端地图同步助手（CuWorldExport.MapSync）
 
@@ -110,7 +119,7 @@ start "" "<GAME>\CasualtiesUnknown.exe" -screen-fullscreen 0 -screen-width 640 -
 
 - `world.json` 的 `multiplayer`：`role`、玩家数量和编号、每个玩家的 `object` 能在 `objects.jsonl` 里找到。
 - 远端玩家的根对象 `category` 为 `player`，带 `player` 字段。
-- `chunk_sleep_objects` 大于 0，`objects.jsonl` 里对应数量的对象带 `inactive_by: casualties_together:chunk_sleep`，且 `active_self` 为 false。`inactive_by_counts` 的各项数量和 `objects.jsonl` 里各个 `inactive_by` 值的数量一致。
+- 被 Together 关闭的对象数量大于 0：5.5.6 及更早版本看 `chunk_sleep_objects`，标记为 `casualties_together:chunk_sleep`；5.5.7 起看 `inactive_by_counts` 里的 `casualties_together:cull_world`。这些对象的 `active_self` 为 false。`inactive_by_counts` 的各项数量和 `objects.jsonl` 里各个 `inactive_by` 值的数量一致。
 - 名为 `wallholes` 的对象要么开启，要么带 `inactive_by`。
 - 带 `ik_forced` 的 LineRenderer 不应所有点都在同一个位置。生物的腿（带 `IKHandle` 的 LineRenderer）不带 `ik_forced` 时，也不应所有点都在同一个位置；第十五轮 0.3.1-dev 的主机导出里有 420 条这样的腿，都属于被 chunk sleep 关掉的生物，之后的版本会把它们也算进去。
 - `AnonymizePlayers` 开启时，`objects.jsonl`、`world.json`、`skipped.json` 里搜不到玩家名。

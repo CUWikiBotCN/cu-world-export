@@ -148,11 +148,11 @@ BepInEx 日志记录导出协程两次回调之间的最长间隔、该间隔的
 
 ```json
 {
-  "mod": "casualties_together", "version": "5.5.6", "role": "host", "anonymized": false,
+  "mod": "casualties_together", "version": "5.5.8", "role": "host", "anonymized": false,
   "players": [{"index": 1, "name": "...", "local": true, "host": true, "object": 1000, "body": 1002,
                "char_type": 0, "position": [x, y], "alive": true, "body_frozen": false}],
-  "chunk_sleep_objects": 1234,
-  "inactive_by_counts": {"casualties_together:chunk_sleep": 1234, "casualties_together:wallhole_zones": 98},
+  "chunk_sleep_objects": 0,
+  "inactive_by_counts": {"casualties_together:cull_world": 1234, "casualties_together:wallhole_zones": 98},
   "net_synced_objects": 2345,
   "lookups_missing": []
 }
@@ -163,7 +163,7 @@ BepInEx 日志记录导出协程两次回调之间的最长间隔、该间隔的
 - `name` 是 Together 显示的玩家名。开启 `AnonymizePlayers` 后，名字改为 `Player <index>`，`anonymized` 为 true。插件也会替换对象名、路径、TextMeshPro 文本和 `skipped.json` 中出现的玩家名，见 objects.jsonl。
 - 自 0.3.1 起，Together 在本客户端冻结远端玩家身体时，`body_frozen` 为 true。自 Together 5.5.6 起，离开客户端视野的远端玩家保留当时的姿势，物理模拟暂停，灯光等组件关闭，`objects.jsonl` 中的 `enabled` 因而为 false。实测根对象的 `position` 仍随玩家移动。本地玩家和房主导出中该标记为 false，读取失败时为 `null`。早于 5.5.6 的 Together 没有冻结身体的机制。
 - 地图截图可能会被分享。显示名牌或玩家列表的工具应允许用户改为显示 `Player <index>`，以保护玩家姓名。
-- `chunk_sleep_objects` 是 Together 为节省运行时间而通过区块休眠关闭的对象数，见对象的 `inactive_by`。自 0.3.1 起，`inactive_by_counts` 按 `inactive_by` 标记分别计数。
+- `chunk_sleep_objects` 是带 `casualties_together:chunk_sleep` 标记的对象数，即 Together 为节省运行时间而通过区块休眠关闭的对象，见对象的 `inactive_by`。自 Together 5.5.7 起，区块休眠不再关闭对象，该值为 0。自 0.3.1 起，`inactive_by_counts` 按 `inactive_by` 标记分别计数，统计被关闭的对象应以它为准。
 - `net_synced_objects` 是 Together 通过网络同步的对象数，见 `net_synced`。
 - Together 会调整生成后的地图。例如，5.5.6 会清除最上排区块的液体、间歇泉、锯片、线圈、枪雷、钟乳石、捕兽夹和尖刺陷阱。`placements.jsonl` 仍记录生成时最初放置的内容。
 - 导出省略了 Together 在地图生成前发给客户端的随机状态，以及聊天、PvP、复活、名牌等规则。测试中，即使随机状态相同，客户端和房主放置的结构也有差异，游戏也没有输入种子的入口。这些规则只影响游玩过程。后续读取工具如有需要，可扩展这两项。
@@ -305,7 +305,7 @@ BepInEx 日志记录导出协程两次回调之间的最长间隔、该间隔的
 
 - 世界按 `grid` 划分为同步区块，每块含 `sync_chunk_tiles` × `sync_chunk_tiles` 个地块。同步区块 `(cx, cy)` 的 x 范围为 `cx * 32` 到 `cx * 32 + 31`，y 的算法相同。区域范围以同步区块为单位。
 - 客户端约每秒向房主发送玩家附近各同步区块的哈希值。房主发回哈希不符的区块。`checked_seconds_ago[cx][cy]` 记录上次核对距导出的秒数，在当前层未核对过时为 `null`。核对后房主所做的更改不在这次确认范围内。
-- 自 0.3.2 起，安装 `CuWorldExport.MapSync` 后才有 `map_sync` 数据，否则为 `null`。助手在后台向房主核对远处的区域，每个区域请求两次。每次请求特意让一个区块的哈希不匹配，房主发回这个区块，即可确认请求已送达。第二轮结束后，助手把区块记为已确认，表示房主已发回副本或判断哈希一致。如果两轮都丢失修正数据，仍可能误判为一致。
+- 自 0.3.2 起，安装 `CuWorldExport.MapSync` 后才有 `map_sync` 数据，否则为 `null`。助手在后台向房主核对远处的区域，每个区域请求两次。每次请求特意让一个区块的哈希不匹配，房主发回这个区块，即可确认请求已送达。第二轮结束后，助手把区块记为已确认，表示房主已发回副本或判断哈希一致。如果两轮都丢失修正数据，仍可能误判为一致。自 Together 5.5.7 起，房主在 2 秒内不会把同一区块重发给同一玩家。助手 0.1.0 的第二轮可能落在这段时间内：探针收不到回应时，助手会稍后重试；第一轮丢失的修正数据也无法由第二轮补回，误判为一致的可能性因此增加。
   - `confirmed_seconds_ago` 和 `checked_seconds_ago` 的布局相同，关闭助手时前者为 `null`。`state` 可取 `off`、`waiting`、`running`、`idle`（近期已全部确认）、`stopped: <reason>` 或 `failed: <error>`。`checked_seconds_ago` 对每个区块取助手确认与常规核对中较近的一次。
 - `log` 为 `installed` 表示导出器已记录核对。若为 `missing`（找不到 Together 方法）或 `failed: ...`（出错后停止记录），`checked_seconds_ago` 只包含助手确认。没有助手确认时为 `null`。此时仍可得到 `region_now`。
 - `region_now` 是导出时客户端正在核对的区域，计算方法与 Together 一致。
@@ -396,8 +396,8 @@ BepInEx 日志记录导出协程两次回调之间的最长间隔、该间隔的
   - 实例显示不同文字时另有 `text`，如玩家写的物品标签或模组改写的建筑名。该值只对该实例有效。ID 为空的对象没有 `name_ref`。
 - 自 0.3.0 起，`net_synced: true` 标记 Together 通过网络同步的对象，仅联机有效。客户端导出中的这些对象是房主对象的副本。没有标记的世界对象是客户端自行生成后留下的。
 - 自 0.3.0 起，`inactive_by` 标明哪个模组关闭了游戏原本会保持激活的对象。要按游戏世界的完整状态绘图，请把带标记的对象当作活动对象，子对象仍使用各自的 `active_self`。未来遇到未知标记也采用相同规则。Together 的关闭范围随版本和设置变化。
-  - `casualties_together:chunk_sleep` 表示远离玩家的物品和建筑。到 Together 5.5.5 为止，范围是每名玩家周围 3×3 区块以外。自 5.5.6 起，默认启用 `CpuAdv`，以每名玩家的相机视野再加 8 个单位为界，敌人和危险物则加 60 个单位。
-  - `casualties_together:cull_world` 自导出器 0.3.1 起支持 Together 5.5.6 及以上版本，标记被视野裁剪关闭的物品、建筑、生物和墙洞，通常位于视野边缘。
+  - `casualties_together:chunk_sleep` 表示远离玩家的物品和建筑，只出现在 Together 5.5.6 及更早版本中。到 5.5.5 为止，范围是每名玩家周围 3×3 区块以外。5.5.6 默认启用 `CpuAdv`，以每名玩家的相机视野再加 8 个单位为界，敌人和危险物则加 60 个单位。
+  - `casualties_together:cull_world` 自导出器 0.3.1 起支持 Together 5.5.6 及以上版本，标记被视野裁剪关闭的物品、建筑、生物和墙洞。在 5.5.6 中，这些对象通常位于视野边缘。自 5.5.7 起，区块休眠只登记对象，由视野裁剪关闭所有远处对象，范围与上一项 5.5.6 的规则相同，因此远处对象都带这个标记。视野裁剪在第 11 层不运行。
   - `casualties_together:wallhole_zones` 自 0.3.1 起标记本机玩家周围 3×3 区块以外的墙洞，也就是区块 Tilemap 内的 `wallholes` 对象。0.3.0 不标记这些对象。
 - Together 的对象名使用 `<prefix><name>` 或 `<prefix><name>_<suffix>`。前缀有 `Character_`、`Body_`、`CharacterNametag_`、`GenCharacter_`、`PlayerObject_`、`fingerpointercircle_`、`fingerpointerarrow_`，名牌文本就是玩家名。启用 `AnonymizePlayers` 后，导出器把这类路径片段中的姓名，以及与玩家名完全相同的字符串，替换为 `Player <index>`。其他文本中夹带的姓名会保留。
 - 模组组件只列出类型，省略内部字段。

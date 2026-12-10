@@ -230,6 +230,7 @@ namespace CuWorldExport.Compat
             }
         }
 
+        // Up to 5.5.6. From 5.5.7 ChunkSleep only lists objects and leaves switching them off to CullWorld.
         private static void ReadChunkSleep(MultiplayerState state)
         {
             if (!(_chunkSleepEntries?.GetValue(null) is IDictionary entries))
@@ -245,7 +246,8 @@ namespace CuWorldExport.Compat
             }
         }
 
-        // From 5.5.6: props and enemies outside the camera view that ChunkSleep still keeps awake.
+        // In 5.5.6: props and enemies outside the camera view that ChunkSleep still keeps awake.
+        // From 5.5.7: every far object, since ChunkSleep no longer switches any off.
         private static void ReadCullWorld(MultiplayerState state)
         {
             if (!(_cullEntries?.GetValue(null) is IEnumerable entries))

@@ -43,7 +43,7 @@ Together 启用时会阻止单人游戏。从其菜单关闭后，单人导出�
 - 游戏的 `WorldGeneration.GetBlockInfo`、`WorldGeneration.GetBackgroundColor`，以及液体容器的 `AverageColor`、`CurrentTotal`、`Capacity` 均为只读查询。
 - 写入 `world.json` 的 `names` 时，每个语言键在相应的 `Locale.GetItem`、`GetBuilding` 或 `GetOther` 中查询一次。本层出现的每种液体各调用一次 `FluidManager.LiquidName`。这些方法读取已加载的语言，模组对它们的补丁也会生效。插件在 `BuildingEntity.Start` 开头记录建筑首次查名时的 ID，以免后续模组改写 ID 后无法追溯。
 - 安装 CUCoreLib 后，插件会调用其只读字典查询 `TryGetDefinition`、`TryGetOwnerModGuid`、`TryGetTileId`、`TryGetDisplayColor`、`TryGetDisplayName`、`TryGet`、`GetRegisteredIds` 和 `GetRegisteredIndices`。对 Custom Structures 只读取字段。
-- 对 Casualties Together，插件读取会话标记 `Net.IsRunning`、`IsClient`、`IsHost`，玩家列表中的 `playerName`、`playerId`、`IsLocal`、`IsHost`、`body`，以及区块休眠状态和 `NetObjectRegistry.SyncRegistry` 的键。这些值来自字段或简单属性 getter。在客户端，插件通过后置补丁记录 `WorldChunkSync.TilemapSyncUpdate` 的运行时间。若已安装 `CuWorldExport.MapSync`，还会读取助手的状态字段。
+- 对 Casualties Together，插件读取会话标记 `Net.IsRunning`、`IsClient`、`IsHost`，玩家列表中的 `playerName`、`playerId`、`IsLocal`、`IsHost`、`body`，`ChunkSleep`、`CullWorld`、`WallholeZones` 和 `FarBody` 记录的关闭或冻结状态，以及 `NetObjectRegistry.SyncRegistry` 的键。这些值来自字段或简单属性 getter。在客户端，插件通过后置补丁记录 `WorldChunkSync.TilemapSyncUpdate` 的运行时间。若已安装 `CuWorldExport.MapSync`，还会读取助手的状态字段。
 - 采集 `world.json` 的 `render` 时，插件通过 `Settings.Get` 查询设置字典，再以 `Resources.Load` 加载水晶环预制体和精灵。该调用只返回资源。
 
 导出不会推进物理模拟，也不会打开容器。相机远处的对象保留生成时的位置，每个对象还注明其区块当时是否活动。
